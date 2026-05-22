@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from workshop_agent.config.schemas import HarnessConfig, RegistryInfo, UserConfig
-from workshop_agent.config.settings import AgentConfig
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +23,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 def build_tool_list(
     user_config: UserConfig,
     harness_config: HarnessConfig,
-    env_config: AgentConfig,
 ) -> list[Any]:
     """Assemble the complete tool list for the agent.
 
     Args:
         user_config: Per-user config (MCP servers, skills flag, capabilities).
-        harness_config: Harness defaults (paths).
-        env_config: Environment config (region for capability clients).
+        harness_config: Harness defaults (paths, region for capability clients).
 
     Returns:
         Combined list of LangChain tool objects.
@@ -45,7 +42,7 @@ def build_tool_list(
 
     tools.extend(_load_mcp_tools(user_config, harness_config))
 
-    tools.extend(_load_capability_tools(user_config, env_config))
+    tools.extend(_load_capability_tools(user_config, harness_config))
 
     logger.info("Total tools registered: %d", len(tools))
     return tools
@@ -108,30 +105,31 @@ def _load_mcp_tools(
 
 def _load_capability_tools(
     user_config: UserConfig,
-    env_config: AgentConfig,
+    harness_config: HarnessConfig,
 ) -> list[Any]:
     """Load optional AgentCore capability tools when flags are set.
 
     Args:
         user_config: Provides capability flags.
-        env_config: Provides AWS region.
+        harness_config: Provides AWS region.
 
     Returns:
         List of capability tool objects.
     """
     tools: list[Any] = []
+    region = harness_config.aws.region
 
     if user_config.capabilities.browser:
         from workshop_agent.capabilities.browser import build_browser_tool
 
-        browser_tool = build_browser_tool(env_config.aws_region)
+        browser_tool = build_browser_tool(region)
         if browser_tool is not None:
             tools.append(browser_tool)
 
     if user_config.capabilities.code_interpreter:
         from workshop_agent.capabilities.code_interpreter import build_code_interpreter_tool
 
-        ci_tool = build_code_interpreter_tool(env_config.aws_region)
+        ci_tool = build_code_interpreter_tool(region)
         if ci_tool is not None:
             tools.append(ci_tool)
 
@@ -141,14 +139,12 @@ def _load_capability_tools(
 def get_registry_info(
     user_config: UserConfig,
     harness_config: HarnessConfig,
-    env_config: AgentConfig,
 ) -> RegistryInfo:
     """Return a RegistryInfo snapshot of what is registered.
 
     Args:
         user_config: Per-user config.
         harness_config: Harness defaults.
-        env_config: Environment config.
 
     Returns:
         RegistryInfo with tools, mcps, and skills lists.

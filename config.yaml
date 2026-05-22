@@ -1,8 +1,16 @@
 # Harness defaults. Participants normally edit configs/users/<name>.yaml,
 # not this file. These values apply unless a per-user config overrides them.
 
+# Which configs/users/<name>.yaml to load. Set this to your workshop username.
+active_user: example-user
+
 aws:
   region: us-east-1
+  profile: ""  # empty = default credential chain / container role
+
+observability:
+  langfuse:
+    host: https://cloud.langfuse.com
 
 # The three models offered in the workshop. `id` is the Bedrock model id;
 # `fallback` is used automatically if the primary model errors.

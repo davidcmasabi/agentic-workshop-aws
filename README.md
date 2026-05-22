@@ -83,13 +83,18 @@ uv sync                        # install dependencies
 cp .env.example .env
 ```
 
-Now fill in `.env` from your Terraform outputs — this is automated:
+`.env` holds **only** the two Langfuse secret keys. All AWS resource IDs
+live in `config.yaml` and your per-user YAML.
+
+Paste your Terraform outputs into your user YAML — this is automated:
 
 ```bash
-terraform -chdir=infra/terraform output -raw env_export >> .env
+terraform -chdir=infra/terraform output -raw user_config_yaml
 ```
 
-Then open `.env` and set `WORKSHOP_USER=your-name` (the name you used in Step 1).
+Copy the printed `aws:` block into `configs/users/your-name.yaml`.
+
+Then open `config.yaml` and set `active_user: your-name` (the name you used in Step 1).
 
 ## Step 3 — Configure your agent
 
@@ -104,6 +109,11 @@ Open it and edit — every option is commented in plain language:
 ```yaml
 user_name: your-name
 model: haiku                 # haiku | nova-lite | sonnet-4.6
+aws:                         # fill from: terraform output -raw user_config_yaml
+  agentcore_memory_id: ""
+  guardrail_id: ""
+  guardrail_version: DRAFT
+  runtime_arn: ""
 capabilities:
   browser: false             # AgentCore Browser (web browsing)
   code_interpreter: false    # AgentCore Code Interpreter (runs Python)
@@ -116,6 +126,8 @@ observability:
   langfuse:
     enabled: false
 ```
+
+Then open `config.yaml` and set `active_user: your-name`.
 
 ## Step 4 — Add tools, MCP servers, and skills
 
@@ -216,8 +228,9 @@ AgentCore tracing is always on — view runs in the AWS Console under
 **Bedrock AgentCore → Observability** and **CloudWatch Logs**.
 
 To also send traces to **Langfuse**: set `observability.langfuse.enabled: true`
-in your user config and put `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` /
-`LANGFUSE_HOST` in `.env`.
+in your user config and put `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` in `.env`.
+The Langfuse host is configured via `observability.langfuse.host` in `config.yaml`
+(default: `https://cloud.langfuse.com`).
 
 ---
 
@@ -242,9 +255,9 @@ The harness public API is documented in
 
 | Symptom | Fix |
 |---------|-----|
-| `MemoryNotConfiguredError` | `AGENTCORE_MEMORY_ID` missing in `.env` — re-run the Step 2 `env_export` command. |
+| `MemoryNotConfiguredError` | `aws.agentcore_memory_id` is empty in your user YAML — re-run `terraform output -raw user_config_yaml` and paste the `aws:` block into your YAML. |
 | `AccessDeniedException` from Bedrock | Enable model access in the Bedrock console (see Prerequisites). |
-| Agent can't be reached / wrong user | Check `WORKSHOP_USER` in `.env` matches a file in `configs/users/`. |
+| Agent can't be reached / wrong user | Check `active_user` in `config.yaml` matches a file in `configs/users/`. |
 | Terraform `user_name` rejected | Use lowercase letters, digits, hyphens only — max 20 chars. |
 
 ## Tear down

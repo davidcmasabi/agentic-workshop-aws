@@ -20,6 +20,24 @@ logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
+def load_active_user_config(
+    harness_config: HarnessConfig | None = None,
+    configs_dir: Path | None = None,
+) -> UserConfig:
+    """Load the active user's config using active_user from harness config.
+
+    Args:
+        harness_config: Loaded HarnessConfig; loaded from default path if None.
+        configs_dir: Override path to configs/users/ directory.
+
+    Returns:
+        Parsed UserConfig for the active user.
+    """
+    if harness_config is None:
+        harness_config = load_harness_config()
+    return load_user_config(harness_config.active_user, configs_dir)
+
+
 def _read_yaml(path: Path) -> dict:
     """Read a YAML file and return parsed dict.
 

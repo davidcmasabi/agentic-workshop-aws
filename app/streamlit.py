@@ -10,7 +10,6 @@ Provides a chat interface with:
 from __future__ import annotations
 
 import logging
-import os
 import sys
 import uuid
 from pathlib import Path
@@ -44,18 +43,36 @@ _MODEL_LABELS = {
 
 
 def _check_env_ready() -> tuple[bool, str]:
-    """Check whether the minimum AWS environment variables are set.
+    """Check whether the minimum configuration is in place.
 
     Returns:
         Tuple of (ready: bool, message: str).
     """
-    workshop_user = os.environ.get("WORKSHOP_USER", "")
-    if not workshop_user:
+    import sys
+    repo_root_check = Path(__file__).resolve().parents[1]
+    if str(repo_root_check / "src") not in sys.path:
+        sys.path.insert(0, str(repo_root_check / "src"))
+
+    config_path = repo_root_check / "config.yaml"
+    if not config_path.exists():
         return False, (
-            "WORKSHOP_USER is not set. "
-            "Please copy `.env.example` to `.env`, set `WORKSHOP_USER=<your-name>`, "
-            "and restart the app. See the README for full setup instructions."
+            "config.yaml not found. "
+            "Please ensure config.yaml exists at the repo root with active_user set. "
+            "See the README for full setup instructions."
         )
+
+    try:
+        from workshop_agent.config.loader import load_harness_config
+        harness = load_harness_config(config_path)
+        if not harness.active_user:
+            return False, (
+                "active_user is not set in config.yaml. "
+                "Open config.yaml and set active_user: <your-name>. "
+                "See the README for full setup instructions."
+            )
+    except Exception as exc:
+        return False, f"Could not read config.yaml: {exc}"
+
     return True, ""
 
 

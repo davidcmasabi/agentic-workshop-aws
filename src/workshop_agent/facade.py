@@ -21,8 +21,8 @@ from collections.abc import Generator
 from typing import Any
 
 from workshop_agent.config.loader import (
+    load_active_user_config,
     load_harness_config,
-    load_user_config,
 )
 from workshop_agent.config.schemas import RegistryInfo
 from workshop_agent.config.settings import AgentConfig
@@ -65,11 +65,11 @@ class WorkshopAgent:
 
     @classmethod
     def from_env(cls, model_override: str | None = None) -> WorkshopAgent:
-        """Build a WorkshopAgent from environment variables and YAML configs.
+        """Build a WorkshopAgent from YAML configs and .env secrets.
 
-        Loads WORKSHOP_USER from .env, reads configs/users/<user>.yaml and
-        config.yaml, then assembles the agent with all configured middleware,
-        memory, tools, MCPs, and skills.
+        Reads active_user from config.yaml, loads configs/users/<user>.yaml,
+        then assembles the agent with all configured middleware, memory, tools,
+        MCPs, and skills.
 
         Args:
             model_override: Optional model alias (haiku | nova-lite | sonnet-4.6)
@@ -84,11 +84,11 @@ class WorkshopAgent:
 
         env_config = AgentConfig()
         harness_config = load_harness_config()
-        user_config = load_user_config(env_config.workshop_user)
+        user_config = load_active_user_config(harness_config)
 
-        setup_tracing(env_config, user_config)
+        setup_tracing(env_config, user_config, harness_config)
 
-        tools = build_tool_list(user_config, harness_config, env_config)
+        tools = build_tool_list(user_config, harness_config)
         compiled = create_agent(
             env_config, user_config, harness_config, tools, model_override
         )
@@ -250,8 +250,8 @@ class WorkshopAgent:
         from workshop_agent.memory.agentcore_memory import list_sessions
 
         return list_sessions(
-            self._env.agentcore_memory_id,
-            self._env.aws_region,
+            self._user.aws.agentcore_memory_id,
+            self._harness.aws.region,
         )
 
     def get_history(self, thread_id: str) -> list[dict]:
@@ -266,9 +266,9 @@ class WorkshopAgent:
         from workshop_agent.memory.agentcore_memory import get_session_history
 
         return get_session_history(
-            self._env.agentcore_memory_id,
+            self._user.aws.agentcore_memory_id,
             thread_id,
-            self._env.aws_region,
+            self._harness.aws.region,
         )
 
     def registry(self) -> dict:
@@ -279,9 +279,7 @@ class WorkshopAgent:
         """
         from workshop_agent.extensions.registry import get_registry_info
 
-        info: RegistryInfo = get_registry_info(
-            self._user, self._harness, self._env
-        )
+        info: RegistryInfo = get_registry_info(self._user, self._harness)
         return info.model_dump()
 
 

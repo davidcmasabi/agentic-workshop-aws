@@ -55,15 +55,18 @@ Or manually:
 terraform apply -var user_name=your-name -var image_tag=abc1234 -var create_runtime=true
 ```
 
-## Read outputs into .env
+## Paste outputs into your user YAML
 
 After `terraform apply`:
 
 ```bash
-terraform output -raw env_export
+terraform output -raw user_config_yaml
 ```
 
-Copy the printed block into your `.env` file at the repo root.
+Copy the printed `aws:` block into `configs/users/<your-name>.yaml` at the repo root.
+
+`.env` holds **only** the two Langfuse secret keys (`LANGFUSE_PUBLIC_KEY` /
+`LANGFUSE_SECRET_KEY`). All AWS resource IDs live in the per-user YAML.
 
 ## Teardown
 

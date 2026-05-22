@@ -45,9 +45,10 @@ class ModelsConfig(BaseModel):
 
 
 class AwsConfig(BaseModel):
-    """AWS section of config.yaml."""
+    """AWS section of config.yaml (harness-wide, non-secret)."""
 
     region: str = Field(default="us-east-1")
+    profile: str = Field(default="", description="AWS profile; empty = default credential chain")
 
 
 class AgentSection(BaseModel):
@@ -67,18 +68,46 @@ class PathsConfig(BaseModel):
     mcp_config: str = Field(default="mcp/mcp_servers.json")
 
 
+class LangfuseHarnessConfig(BaseModel):
+    """Non-secret Langfuse settings in config.yaml."""
+
+    host: str = Field(default="https://cloud.langfuse.com")
+
+
+class HarnessObservabilityConfig(BaseModel):
+    """Observability defaults in config.yaml."""
+
+    langfuse: LangfuseHarnessConfig = Field(default_factory=LangfuseHarnessConfig)
+
+
 class HarnessConfig(BaseModel):
     """Top-level structure of config.yaml."""
 
+    active_user: str = Field(
+        default="example-user",
+        description="Which configs/users/<name>.yaml to load by default.",
+    )
     aws: AwsConfig = Field(default_factory=AwsConfig)
     models: ModelsConfig | None = None
     agent: AgentSection = Field(default_factory=AgentSection)
     paths: PathsConfig = Field(default_factory=PathsConfig)
+    observability: HarnessObservabilityConfig = Field(
+        default_factory=HarnessObservabilityConfig
+    )
 
 
 # ---------------------------------------------------------------------------
 # Per-user config models
 # ---------------------------------------------------------------------------
+
+
+class UserAwsConfig(BaseModel):
+    """AWS resource IDs in configs/users/<user>.yaml (from terraform output)."""
+
+    agentcore_memory_id: str = Field(default="")
+    guardrail_id: str = Field(default="")
+    guardrail_version: str = Field(default="DRAFT")
+    runtime_arn: str = Field(default="")
 
 
 class CapabilitiesConfig(BaseModel):
@@ -112,6 +141,7 @@ class UserConfig(BaseModel):
 
     user_name: str = Field(description="Unique user name, kebab-case")
     model: str = Field(default="haiku", description="haiku | nova-lite | sonnet-4.6")
+    aws: UserAwsConfig = Field(default_factory=UserAwsConfig)
     capabilities: CapabilitiesConfig = Field(default_factory=CapabilitiesConfig)
     human_in_the_loop: HITLConfig = Field(default_factory=HITLConfig)
     mcp_servers: list[str] = Field(default_factory=list)

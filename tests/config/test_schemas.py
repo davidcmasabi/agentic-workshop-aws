@@ -19,10 +19,12 @@ from workshop_agent.config.schemas import (
     FinalAnswerEvent,
     GuardrailConfig,
     HarnessConfig,
+    HarnessObservabilityConfig,
     HITLApprovalEvent,
     HITLConfig,
     JudgeConfig,
     LangfuseConfig,
+    LangfuseHarnessConfig,
     MCPServerEntry,
     ModelEntry,
     ModelsConfig,
@@ -32,6 +34,7 @@ from workshop_agent.config.schemas import (
     TokenEvent,
     ToolCallEvent,
     ToolResultEvent,
+    UserAwsConfig,
     UserConfig,
 )
 
@@ -80,9 +83,52 @@ class TestAwsConfig:
         config = AwsConfig()
         assert config.region == "us-east-1"
 
+    def test_default_profile_empty(self) -> None:
+        config = AwsConfig()
+        assert config.profile == ""
+
     def test_custom_region(self) -> None:
         config = AwsConfig(region="eu-west-1")
         assert config.region == "eu-west-1"
+
+    def test_custom_profile(self) -> None:
+        config = AwsConfig(region="us-east-1", profile="my-sso")
+        assert config.profile == "my-sso"
+
+
+class TestUserAwsConfig:
+    def test_all_empty_by_default(self) -> None:
+        cfg = UserAwsConfig()
+        assert cfg.agentcore_memory_id == ""
+        assert cfg.guardrail_id == ""
+        assert cfg.guardrail_version == "DRAFT"
+        assert cfg.runtime_arn == ""
+
+    def test_can_set_all_fields(self) -> None:
+        cfg = UserAwsConfig(
+            agentcore_memory_id="mem-123",
+            guardrail_id="gr-456",
+            guardrail_version="1",
+            runtime_arn="arn:aws:bedrock:us-east-1::runtime/abc",
+        )
+        assert cfg.agentcore_memory_id == "mem-123"
+        assert cfg.guardrail_version == "1"
+
+
+class TestLangfuseHarnessConfig:
+    def test_default_host(self) -> None:
+        cfg = LangfuseHarnessConfig()
+        assert cfg.host == "https://cloud.langfuse.com"
+
+    def test_custom_host(self) -> None:
+        cfg = LangfuseHarnessConfig(host="https://my-langfuse.example.com")
+        assert cfg.host == "https://my-langfuse.example.com"
+
+
+class TestHarnessObservabilityConfig:
+    def test_defaults(self) -> None:
+        obs = HarnessObservabilityConfig()
+        assert obs.langfuse.host == "https://cloud.langfuse.com"
 
 
 class TestAgentSection:
@@ -112,17 +158,25 @@ class TestHarnessConfig:
     def test_defaults_applied(self) -> None:
         config = HarnessConfig()
         assert config.aws.region == "us-east-1"
+        assert config.aws.profile == ""
+        assert config.active_user == "example-user"
         assert config.agent.recursion_limit == 1000
         assert config.models is None
+        assert config.observability.langfuse.host == "https://cloud.langfuse.com"
 
     def test_full_config(self) -> None:
         data = {
-            "aws": {"region": "us-west-2"},
+            "active_user": "bob",
+            "aws": {"region": "us-west-2", "profile": "sso-dev"},
             "agent": {"temperature": 0.5, "recursion_limit": 500},
+            "observability": {"langfuse": {"host": "https://custom.langfuse.com"}},
         }
         config = HarnessConfig.model_validate(data)
         assert config.aws.region == "us-west-2"
+        assert config.aws.profile == "sso-dev"
+        assert config.active_user == "bob"
         assert config.agent.temperature == 0.5
+        assert config.observability.langfuse.host == "https://custom.langfuse.com"
 
 
 class TestCapabilitiesConfig:
@@ -159,11 +213,18 @@ class TestUserConfig:
         assert user.user_name == "test-user"
         assert user.model == "haiku"
         assert user.skills_enabled is True
+        assert user.aws.agentcore_memory_id == ""
 
     def test_all_fields(self) -> None:
         data = {
             "user_name": "alice",
             "model": "sonnet-4.6",
+            "aws": {
+                "agentcore_memory_id": "mem-abc",
+                "guardrail_id": "gr-xyz",
+                "guardrail_version": "2",
+                "runtime_arn": "arn:aws:bedrock:us-east-1::runtime/r1",
+            },
             "capabilities": {"browser": True},
             "human_in_the_loop": {"enabled": True, "approval_required_tools": ["deploy"]},
             "mcp_servers": ["deepwiki"],
@@ -173,6 +234,9 @@ class TestUserConfig:
         assert user.model == "sonnet-4.6"
         assert user.capabilities.browser is True
         assert user.human_in_the_loop.approval_required_tools == ["deploy"]
+        assert user.aws.agentcore_memory_id == "mem-abc"
+        assert user.aws.guardrail_id == "gr-xyz"
+        assert user.aws.guardrail_version == "2"
 
 
 class TestGuardrailConfig:

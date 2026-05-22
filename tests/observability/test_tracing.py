@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import pytest
 
-from workshop_agent.config.schemas import LangfuseConfig, ObservabilityConfig, UserConfig
+from workshop_agent.config.schemas import HarnessConfig, LangfuseConfig, ObservabilityConfig, UserConfig
 from workshop_agent.config.settings import AgentConfig
 from workshop_agent.observability.tracing import setup_tracing
 
@@ -33,11 +33,22 @@ def _make_env_config(
     )
 
 
+def _make_harness_config(langfuse_host: str = "https://cloud.langfuse.com") -> HarnessConfig:
+    from workshop_agent.config.schemas import HarnessObservabilityConfig, LangfuseHarnessConfig
+
+    return HarnessConfig(
+        observability=HarnessObservabilityConfig(
+            langfuse=LangfuseHarnessConfig(host=langfuse_host)
+        )
+    )
+
+
 class TestSetupTracing:
     def test_no_langfuse_when_disabled(self, caplog: pytest.LogCaptureFixture) -> None:
         env = _make_env_config()
         user = _make_user_config(langfuse_enabled=False)
-        setup_tracing(env, user)
+        harness = _make_harness_config()
+        setup_tracing(env, user, harness)
 
     def test_langfuse_skipped_when_keys_missing(
         self, caplog: pytest.LogCaptureFixture
@@ -46,8 +57,9 @@ class TestSetupTracing:
 
         env = _make_env_config(langfuse_public_key="", langfuse_secret_key="")
         user = _make_user_config(langfuse_enabled=True)
+        harness = _make_harness_config()
         with caplog.at_level(logging.WARNING):
-            setup_tracing(env, user)
+            setup_tracing(env, user, harness)
         assert "LANGFUSE_PUBLIC_KEY" in caplog.text or "skipping" in caplog.text.lower()
 
     def test_langfuse_setup_with_keys(self) -> None:
@@ -56,6 +68,7 @@ class TestSetupTracing:
             langfuse_secret_key="sk-test-456",
         )
         user = _make_user_config(langfuse_enabled=True)
+        harness = _make_harness_config()
         mock_handler = MagicMock()
         mock_callback_module = MagicMock()
         mock_callback_module.CallbackHandler = MagicMock(return_value=mock_handler)
@@ -66,7 +79,31 @@ class TestSetupTracing:
                 "langfuse.callback": mock_callback_module,
             },
         ):
-            setup_tracing(env, user)
+            setup_tracing(env, user, harness)
+
+    def test_langfuse_uses_host_from_harness_config(self) -> None:
+        env = _make_env_config(
+            langfuse_public_key="pk-test",
+            langfuse_secret_key="sk-test",
+        )
+        user = _make_user_config(langfuse_enabled=True)
+        harness = _make_harness_config(langfuse_host="https://custom.langfuse.io")
+        mock_handler = MagicMock()
+        mock_callback_module = MagicMock()
+        mock_callback_module.CallbackHandler = MagicMock(return_value=mock_handler)
+        with patch.dict(
+            "sys.modules",
+            {
+                "langfuse": MagicMock(callback=mock_callback_module),
+                "langfuse.callback": mock_callback_module,
+            },
+        ):
+            setup_tracing(env, user, harness)
+        mock_callback_module.CallbackHandler.assert_called_once_with(
+            public_key="pk-test",
+            secret_key="sk-test",
+            host="https://custom.langfuse.io",
+        )
 
     def test_langfuse_import_error_handled_gracefully(self) -> None:
         env = _make_env_config(
@@ -74,8 +111,9 @@ class TestSetupTracing:
             langfuse_secret_key="sk-test",
         )
         user = _make_user_config(langfuse_enabled=True)
+        harness = _make_harness_config()
         with patch.dict("sys.modules", {"langfuse": None, "langfuse.callback": None}):
-            setup_tracing(env, user)
+            setup_tracing(env, user, harness)
 
     def test_agentcore_tracing_status_logged(
         self, caplog: pytest.LogCaptureFixture
@@ -84,8 +122,9 @@ class TestSetupTracing:
 
         env = _make_env_config()
         user = _make_user_config()
+        harness = _make_harness_config()
         with caplog.at_level(logging.INFO):
-            setup_tracing(env, user)
+            setup_tracing(env, user, harness)
         assert "AgentCore" in caplog.text or "ADOT" in caplog.text or "auto-instrument" in caplog.text.lower()
 
 

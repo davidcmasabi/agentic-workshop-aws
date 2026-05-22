@@ -13,7 +13,7 @@ from workshop_agent import WorkshopAgent
 
 ### `WorkshopAgent.from_env(model_override=None)`
 
-Factory classmethod. Reads `WORKSHOP_USER` from `.env`, loads `configs/users/<user>.yaml` and `config.yaml`, assembles the agent with all configured middleware, memory, tools, MCPs, and skills.
+Factory classmethod. Reads `active_user` from `config.yaml`, loads `configs/users/<user>.yaml`, assembles the agent with all configured middleware, memory, tools, MCPs, and skills.
 
 **Parameters**
 
@@ -30,8 +30,8 @@ agent_sonnet = WorkshopAgent.from_env(model_override="sonnet-4.6")
 ```
 
 **Notes**
-- AgentCore short-term Memory is the only checkpointer — used everywhere, local and deployed. There is NO `MemorySaver` fallback, so sessions always persist and resume in the UI. `AGENTCORE_MEMORY_ID` must be set; if it is empty, `from_env()` raises `MemoryNotConfiguredError` with instructions to run `terraform apply`.
-- Live AWS calls are deferred until the first invocation — importing and constructing the agent does not call AWS, it only requires `AGENTCORE_MEMORY_ID` to be present.
+- AgentCore short-term Memory is the only checkpointer — used everywhere, local and deployed. There is NO `MemorySaver` fallback, so sessions always persist and resume in the UI. `aws.agentcore_memory_id` in the per-user YAML must be set; if it is empty, `from_env()` raises `MemoryNotConfiguredError` with instructions to run `terraform apply`.
+- Live AWS calls are deferred until the first invocation — importing and constructing the agent does not call AWS, it only requires `aws.agentcore_memory_id` to be present in the user YAML.
 
 ---
 
@@ -144,7 +144,7 @@ agent._agent.invoke(
 
 Return all sessions from AgentCore Memory for the current user.
 
-**Returns** `list[dict]` — List of session dicts. Each dict has at minimum a `session_id` key. Returns `[]` when `AGENTCORE_MEMORY_ID` is not configured.
+**Returns** `list[dict]` — List of session dicts. Each dict has at minimum a `session_id` key. Returns `[]` when `aws.agentcore_memory_id` is not configured in the user YAML.
 
 **Example**
 ```python
@@ -165,7 +165,7 @@ Return the event history for a specific session.
 |------|------|----------|-------------|
 | `thread_id` | `str` | Yes | Session identifier. |
 
-**Returns** `list[dict]` — Ordered list of event dicts. Returns `[]` when memory is not configured.
+**Returns** `list[dict]` — Ordered list of event dicts. Returns `[]` when `aws.agentcore_memory_id` is not set in the user YAML.
 
 **Example**
 ```python
@@ -203,26 +203,34 @@ for skill in info["skills"]:
 
 ## Configuration
 
-### Environment Variables (`.env`)
+### Secrets (`.env`)
+
+`.env` holds **only** the two Langfuse secret keys. All other settings live in YAML.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `WORKSHOP_USER` | Yes | Loads `configs/users/<user>.yaml`. |
-| `AWS_REGION` | No | AWS region. Default: `us-east-1`. |
-| `AWS_PROFILE` | No | Local SSO profile (ignored in containers). |
-| `AGENTCORE_MEMORY_ID` | Yes | AgentCore Memory resource ID. Required — no fallback. From `terraform output`. |
-| `BEDROCK_GUARDRAIL_ID` | No | Enables Bedrock Guardrails middleware. |
-| `BEDROCK_GUARDRAIL_VERSION` | No | Guardrail version. Default: `DRAFT`. |
-| `AGENTCORE_RUNTIME_ARN` | No | AgentCore Runtime ARN (deployment only). |
-| `LANGFUSE_PUBLIC_KEY` | No | Enables Langfuse tracing when set with secret key. |
-| `LANGFUSE_SECRET_KEY` | No | Enables Langfuse tracing when set with public key. |
-| `LANGFUSE_HOST` | No | Langfuse host. Default: `https://cloud.langfuse.com`. |
+| `LANGFUSE_PUBLIC_KEY` | No | Enables Langfuse tracing when set together with the secret key. |
+| `LANGFUSE_SECRET_KEY` | No | Enables Langfuse tracing when set together with the public key. |
+
+### Harness Config (`config.yaml`)
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `active_user` | `example-user` | Selects which `configs/users/<name>.yaml` to load. |
+| `aws.region` | `us-east-1` | AWS region for all resources. |
+| `aws.profile` | `""` | AWS profile; empty = default credential chain / container role. |
+| `observability.langfuse.host` | `https://cloud.langfuse.com` | Langfuse server URL (non-secret). |
 
 ### Per-User Config (`configs/users/<user>.yaml`)
 
 ```yaml
 user_name: example-user
 model: haiku            # haiku | nova-lite | sonnet-4.6
+aws:                    # fill from: terraform output -raw user_config_yaml
+  agentcore_memory_id: ""
+  guardrail_id: ""
+  guardrail_version: DRAFT
+  runtime_arn: ""
 capabilities:
   browser: false
   code_interpreter: false
@@ -255,7 +263,7 @@ observability:
 
 Middleware is applied in this order on every invocation:
 
-1. **Bedrock Guardrails** (`before_agent`) — blocks harmful input before any LLM spend. Skipped when `BEDROCK_GUARDRAIL_ID` is empty.
+1. **Bedrock Guardrails** (`before_agent`) — blocks harmful input before any LLM spend. Skipped when `aws.guardrail_id` in the user YAML is empty.
 2. **Prompt Caching** (`wrap_model_call`) — caches the system prompt + tool definitions via `BedrockPromptCachingMiddleware`.
 3. **Model Fallback** (`wrap_model_call`) — automatically retries with the fallback model on provider errors.
 4. **Token Tracking** (`after_model`) — logs `input_tokens`, `output_tokens`, `cache_read_input_tokens`, and reasoning block counts.

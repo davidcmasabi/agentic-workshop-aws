@@ -13,25 +13,25 @@ from workshop_agent.core.prompts import SYSTEM_PROMPT
 logger = logging.getLogger(__name__)
 
 
-def _build_checkpointer(env_config: AgentConfig, region: str) -> Any:
+def _build_checkpointer(user_config: UserConfig, region: str) -> Any:
     """Build the AgentCore Memory checkpointer.
 
     AgentCore short-term Memory is the only checkpointer — there is no
-    MemorySaver fallback. AGENTCORE_MEMORY_ID must be set.
+    MemorySaver fallback. user_config.aws.agentcore_memory_id must be set.
 
     Args:
-        env_config: Settings containing agentcore_memory_id.
+        user_config: Per-user config containing agentcore_memory_id.
         region: AWS region.
 
     Returns:
         An AgentCoreMemorySaver instance.
 
     Raises:
-        MemoryNotConfiguredError: If AGENTCORE_MEMORY_ID is not set.
+        MemoryNotConfiguredError: If agentcore_memory_id is empty.
     """
     from workshop_agent.memory.agentcore_memory import build_checkpointer
 
-    return build_checkpointer(env_config.agentcore_memory_id, region)
+    return build_checkpointer(user_config.aws.agentcore_memory_id, region)
 
 
 def create_agent(
@@ -44,8 +44,8 @@ def create_agent(
     """Assemble and return the compiled workshop agent.
 
     Args:
-        env_config: Environment settings (.env + defaults).
-        user_config: Per-user YAML config.
+        env_config: Secret settings from .env (Langfuse keys only).
+        user_config: Per-user YAML config (includes aws resource IDs).
         harness_config: Harness defaults from config.yaml.
         tools: List of LangChain tool objects.
         model_override: Optional model alias override.
@@ -56,16 +56,16 @@ def create_agent(
     from langchain.agents import create_agent as lc_create_agent
 
     model_alias = model_override or user_config.model
-    region = env_config.aws_region or harness_config.aws.region
+    region = harness_config.aws.region
     temperature = harness_config.agent.temperature
 
     model = build_model(model_alias, region=region, temperature=temperature)
     fallback_model = build_fallback_model(model_alias, region=region, temperature=temperature)
 
     middleware = _build_middleware_with_fallback(
-        env_config, user_config, harness_config, fallback_model
+        user_config, harness_config, fallback_model
     )
-    checkpointer = _build_checkpointer(env_config, region)
+    checkpointer = _build_checkpointer(user_config, region)
 
     logger.info(
         "Creating agent: user=%s model=%s tools=%d middleware=%d",
@@ -86,7 +86,6 @@ def create_agent(
 
 
 def _build_middleware_with_fallback(
-    env_config: AgentConfig,
     user_config: UserConfig,
     harness_config: HarnessConfig,
     fallback_model: Any,
@@ -94,7 +93,6 @@ def _build_middleware_with_fallback(
     """Build middleware stack including the pre-built fallback model.
 
     Args:
-        env_config: Environment settings.
         user_config: Per-user settings.
         harness_config: Harness defaults.
         fallback_model: Pre-built fallback model instance.
@@ -105,5 +103,5 @@ def _build_middleware_with_fallback(
     from workshop_agent.middleware.stack import build_middleware_stack
 
     return build_middleware_stack(
-        env_config, user_config, harness_config, fallback_model=fallback_model
+        user_config, harness_config, fallback_model=fallback_model
     )

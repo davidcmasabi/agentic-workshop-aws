@@ -10,8 +10,8 @@ import re
 from typing import Any
 
 from workshop_agent.config.loader import (
+    load_active_user_config,
     load_harness_config,
-    load_user_config,
 )
 from workshop_agent.config.settings import AgentConfig
 
@@ -60,11 +60,11 @@ def _get_agent(model_override: str | None = None) -> Any:
 
     env_config = AgentConfig()
     harness_config = load_harness_config()
-    user_config = load_user_config(env_config.workshop_user)
+    user_config = load_active_user_config(harness_config)
 
-    setup_tracing(env_config, user_config)
+    setup_tracing(env_config, user_config, harness_config)
 
-    tools = build_tool_list(user_config, harness_config, env_config)
+    tools = build_tool_list(user_config, harness_config)
     _agent_singleton = create_agent(
         env_config, user_config, harness_config, tools, model_override
     )

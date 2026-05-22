@@ -17,14 +17,14 @@ logger = logging.getLogger(__name__)
 
 
 class MemoryNotConfiguredError(RuntimeError):
-    """Raised when AGENTCORE_MEMORY_ID is required but not set."""
+    """Raised when aws.agentcore_memory_id is required but not set."""
 
 
 def build_checkpointer(memory_id: str, region: str = "us-east-1") -> Any:
     """Build the AgentCore Memory checkpointer.
 
     Args:
-        memory_id: AgentCore memory resource ID (from AGENTCORE_MEMORY_ID env var).
+        memory_id: AgentCore memory resource ID (from user YAML aws.agentcore_memory_id).
         region: AWS region for the memory service.
 
     Returns:
@@ -35,10 +35,11 @@ def build_checkpointer(memory_id: str, region: str = "us-east-1") -> Any:
     """
     if not memory_id:
         raise MemoryNotConfiguredError(
-            "AGENTCORE_MEMORY_ID is not set. Run `terraform apply` to provision "
-            "AgentCore Memory, then copy the `agentcore_memory_id` output into "
-            "your .env file. Sessions live in AgentCore Memory so they resume "
-            "in the UI even after a restart."
+            "aws.agentcore_memory_id is not set in your configs/users/<name>.yaml. "
+            "Run `terraform apply` to provision AgentCore Memory, then run "
+            "`terraform -chdir=infra/terraform output -raw user_config_yaml` "
+            "and paste the printed aws: block into your user YAML file. "
+            "Sessions live in AgentCore Memory so they resume in the UI even after a restart."
         )
     return _build_agentcore_saver(memory_id, region)
 

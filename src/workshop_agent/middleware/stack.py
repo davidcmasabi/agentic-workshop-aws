@@ -16,13 +16,11 @@ import logging
 from typing import Any
 
 from workshop_agent.config.schemas import HarnessConfig, UserConfig
-from workshop_agent.config.settings import AgentConfig
 
 logger = logging.getLogger(__name__)
 
 
 def build_middleware_stack(
-    env_config: AgentConfig,
     user_config: UserConfig,
     harness_config: HarnessConfig,
     fallback_model: Any | None = None,
@@ -30,9 +28,8 @@ def build_middleware_stack(
     """Assemble the ordered middleware list for create_agent.
 
     Args:
-        env_config: Environment settings.
-        user_config: Per-user settings (HITL list, etc.).
-        harness_config: Harness defaults (TTL, etc.).
+        user_config: Per-user settings (HITL list, guardrail IDs, etc.).
+        harness_config: Harness defaults (TTL, region, etc.).
         fallback_model: Pre-built fallback model for ModelFallbackMiddleware.
 
     Returns:
@@ -40,7 +37,7 @@ def build_middleware_stack(
     """
     stack: list[Any] = []
 
-    guardrail = _add_guardrail(env_config, harness_config)
+    guardrail = _add_guardrail(user_config, harness_config)
     if guardrail is not None:
         stack.append(guardrail)
 
@@ -65,12 +62,12 @@ def build_middleware_stack(
     return stack
 
 
-def _add_guardrail(env_config: AgentConfig, harness_config: HarnessConfig) -> Any | None:
+def _add_guardrail(user_config: UserConfig, harness_config: HarnessConfig) -> Any | None:
     """Build and return the guardrail middleware if configured.
 
     Args:
-        env_config: Environment settings.
-        harness_config: Harness defaults.
+        user_config: Per-user settings (guardrail ID and version).
+        harness_config: Harness defaults (region).
 
     Returns:
         Guardrail middleware or None.
@@ -78,9 +75,9 @@ def _add_guardrail(env_config: AgentConfig, harness_config: HarnessConfig) -> An
     from workshop_agent.middleware.guardrails import build_guardrail_middleware
 
     return build_guardrail_middleware(
-        guardrail_id=env_config.bedrock_guardrail_id,
-        guardrail_version=env_config.bedrock_guardrail_version,
-        region_name=env_config.aws_region or harness_config.aws.region,
+        guardrail_id=user_config.aws.guardrail_id,
+        guardrail_version=user_config.aws.guardrail_version,
+        region_name=harness_config.aws.region,
     )
 
 

@@ -36,7 +36,7 @@ class TestBuildCheckpointer:
             assert result is mock_saver
 
     def test_no_memory_id_error_is_actionable(self) -> None:
-        with pytest.raises(MemoryNotConfiguredError, match="AGENTCORE_MEMORY_ID"):
+        with pytest.raises(MemoryNotConfiguredError, match="agentcore_memory_id"):
             build_checkpointer(memory_id="", region="us-east-1")
 
 

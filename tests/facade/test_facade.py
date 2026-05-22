@@ -188,24 +188,24 @@ class TestWorkshopAgentRegistry:
 class TestWorkshopAgentSessions:
     def test_list_sessions_no_memory_returns_empty(self) -> None:
         mock_env = MagicMock()
-        mock_env.agentcore_memory_id = ""
-        mock_env.aws_region = "us-east-1"
         mock_user = MagicMock()
         mock_user.user_name = "test"
+        mock_user.aws.agentcore_memory_id = ""
         mock_harness = MagicMock()
         mock_harness.agent.recursion_limit = 1000
+        mock_harness.aws.region = "us-east-1"
         wa = WorkshopAgent(mock_env, MagicMock(), mock_user, mock_harness)
         result = wa.list_sessions()
         assert result == []
 
     def test_get_history_no_memory_returns_empty(self) -> None:
         mock_env = MagicMock()
-        mock_env.agentcore_memory_id = ""
-        mock_env.aws_region = "us-east-1"
         mock_user = MagicMock()
         mock_user.user_name = "test"
+        mock_user.aws.agentcore_memory_id = ""
         mock_harness = MagicMock()
         mock_harness.agent.recursion_limit = 1000
+        mock_harness.aws.region = "us-east-1"
         wa = WorkshopAgent(mock_env, MagicMock(), mock_user, mock_harness)
         result = wa.get_history("t1")
         assert result == []

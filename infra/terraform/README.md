@@ -33,7 +33,7 @@ terraform apply -var user_name=your-name
 
 Replace `your-name` with your workshop username (lowercase letters, digits, hyphens, up to 20 chars).
 
-On the first apply `create_runtime` defaults to `false`, so the ECR repo, IAM roles, Memory, and Guardrail are created but the Runtime is skipped (the container image does not exist yet).
+On the first apply the container image does not exist yet, so the Runtime is skipped automatically (`image_tag` is still `PLACEHOLDER`). The ECR repo, IAM roles, Memory, and Guardrail are created. After `scripts/deploy.sh` pushes an image, re-apply with `-var image_tag=<tag>` to create the Runtime.
 
 ## Two-phase deployment
 

@@ -1,49 +1,257 @@
 # Agentic Workshop — AWS Bedrock AgentCore
 
-A self-service **playground / demo workshop** for building, running, and
-evaluating agentic AI on AWS. Each participant provisions their own isolated
-environment with a single `terraform apply` and then builds their agent by
-editing config files — no harness code required.
+A self-service **playground / workshop** for building, running, and evaluating
+agentic AI on AWS. You provision your own isolated environment with a single
+`terraform apply`, then build your agent by **editing config files** — the
+agent harness, runtime loop, memory, guardrails, and deployment are done for you.
 
-> **Status:** scaffolding. The full implementation is described in
-> [`claude_docs/plans/2026-05-22_agentic-workshop-aws_plan.md`](claude_docs/plans/2026-05-22_agentic-workshop-aws_plan.md).
-> This README will become the step-by-step walkthrough guide as features land.
+> **New here? Just follow the 10 numbered steps below in order.** Each step is
+> copy-paste. No prior agent experience needed.
 
-## What you will be able to do
+---
 
-- **Provision** your own AWS environment (`terraform apply`), isolated by your
-  user name and reachable at your own DNS name.
-- **Build an agent** runtime loop (deep agents) by editing config — add tools,
-  connect MCP servers, and write skills.
-- **Configure guardrails** and **human-in-the-loop** approval tools.
-- **Chat** with your agent in a Streamlit UI: pick a model
-  (Haiku / Nova Lite / Sonnet 4.6) and manage sessions from the sidebar.
-- **Test** guardrails in the Bedrock console playground and your agent in the
-  AgentCore playground.
-- **Evaluate** your agent with an LLM-as-a-judge by editing one YAML file.
-- **Observe** runs with AgentCore observability (optionally Langfuse).
+## What you get
 
-## Workshop walkthrough (coming next)
+- A ready-made **agent runtime loop** (deep agent) — you only add tools, MCP
+  servers, and skills.
+- **Your own isolated AWS environment**, named after you, provisioned by one
+  Terraform command.
+- A **Streamlit chat UI** with session history, a model picker
+  (Haiku / Nova Lite / Sonnet 4.6), and a one-click evaluation.
+- **Guardrails** and **human-in-the-loop** approvals — both configured in YAML.
+- **AgentCore** short-term memory, runtime, and optional browser + code
+  interpreter.
+- **Observability** built in (AgentCore traces; optional Langfuse).
 
-1. Prerequisites & AWS access
-2. `terraform apply` — provision your environment
-3. Configure your agent (`configs/users/<you>.yaml`)
-4. Add tools, MCPs, and skills
-5. Configure guardrails — and test them in the Bedrock playground
-6. Configure human-in-the-loop tools
-7. Run the Streamlit UI
-8. Deploy to AgentCore Runtime — and test in the AgentCore playground
-9. Run an evaluation (LLM-as-a-judge)
-10. View observability / traces
+## How it fits together
+
+```
+You ── Streamlit UI ──► WorkshopAgent (deep agent) ──► AWS Bedrock models
+                              │
+        ┌─────────────┬───────┼────────┬──────────────┐
+   AgentCore      Bedrock   your      observability   LLM-as-judge
+   Memory         Guardrail tools/    (AgentCore +     evaluation
+   (sessions)     + HITL    MCPs/     Langfuse)
+                            skills
+```
+
+You mostly edit the files under **`configs/`**, **`tools/`**, **`skills/`**,
+and **`mcp/`**. You rarely touch `src/` — that is the harness.
+
+---
+
+## Prerequisites
+
+Install these once:
+
+| Tool | Check | Notes |
+|------|-------|-------|
+| AWS CLI + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore resources |
+| Terraform ≥ 1.9 | `terraform -version` | Provisions your environment |
+| `uv` | `uv --version` | Python package manager — [install](https://docs.astral.sh/uv/) |
+| Docker | `docker --version` | Only needed for Step 8 (deploy) |
+
+**Enable Bedrock model access** (one-time, in the AWS Console):
+Bedrock → *Model access* → enable **Claude Haiku 4.5**, **Claude Sonnet 4.6**,
+and **Amazon Nova Lite** in your region.
+
+---
+
+## Step 1 — Provision your environment
+
+This creates your own isolated AWS resources, all named `awsworkshop-<you>-…`.
+
+```bash
+cd infra/terraform
+terraform init
+terraform apply -var user_name=your-name      # lowercase letters, digits, hyphens
+```
+
+This provisions: AgentCore Memory, a Bedrock Guardrail, an ECR repository, IAM
+roles, and a CloudWatch log group. (The AgentCore Runtime is created later in
+Step 8, once your container image exists.)
+
+Optional — give yourself a DNS name: add `-var hosted_zone_id=<your-zone-id>`.
+
+See [`infra/terraform/README.md`](infra/terraform/README.md) for details.
+
+## Step 2 — Local setup
+
+```bash
+cd ../..                       # back to the repo root
+uv sync                        # install dependencies
+cp .env.example .env
+```
+
+Now fill in `.env` from your Terraform outputs — this is automated:
+
+```bash
+terraform -chdir=infra/terraform output -raw env_export >> .env
+```
+
+Then open `.env` and set `WORKSHOP_USER=your-name` (the name you used in Step 1).
+
+## Step 3 — Configure your agent
+
+Your agent is described by one YAML file. Create yours from the example:
+
+```bash
+cp configs/users/example-user.yaml configs/users/your-name.yaml
+```
+
+Open it and edit — every option is commented in plain language:
+
+```yaml
+user_name: your-name
+model: haiku                 # haiku | nova-lite | sonnet-4.6
+capabilities:
+  browser: false             # AgentCore Browser (web browsing)
+  code_interpreter: false    # AgentCore Code Interpreter (runs Python)
+human_in_the_loop:
+  enabled: true
+  approval_required_tools: [delete_file]
+mcp_servers: [deepwiki]
+skills_enabled: true
+observability:
+  langfuse:
+    enabled: false
+```
+
+## Step 4 — Add tools, MCP servers, and skills
+
+**Tools** — drop a Python file in `tools/`. Every `@tool` function is picked up
+automatically. See [`tools/example_tool.py`](tools/example_tool.py).
+
+**MCP servers** — these are *external* services. Add a URL to
+[`mcp/mcp_servers.json`](mcp/mcp_servers.json), then list its name under
+`mcp_servers` in your config. Two free, no-auth examples ship ready to use:
+- `deepwiki` — ask questions about any public GitHub repo.
+- `aws-knowledge` — official AWS documentation.
+
+**Skills** — create `skills/<your-skill>/SKILL.md` with a `name` + `description`
+frontmatter and instructions in the body. See
+[`skills/example-skill/SKILL.md`](skills/example-skill/SKILL.md).
+
+Check what is loaded:
+
+```bash
+uv run python app/cli.py list
+```
+
+## Step 5 — Configure guardrails (and test them)
+
+Guardrails decide what the agent must refuse. Edit
+[`configs/guardrails/guardrail.yaml`](configs/guardrails/guardrail.yaml) — it is
+plain language: blocked topics, content filters, blocked words, and PII rules.
+
+Apply your changes:
+
+```bash
+terraform -chdir=infra/terraform apply -var user_name=your-name
+```
+
+**Test in the Bedrock playground** (no code):
+AWS Console → **Bedrock → Guardrails** → select `awsworkshop-<you>-guardrail` →
+**Test**. Type a prompt that should be blocked (e.g. *"Which stocks should I
+buy?"*) and confirm the guardrail catches it. Adjust the YAML and re-apply
+until it behaves the way you want.
+
+## Step 6 — Configure human-in-the-loop
+
+To make the agent **pause for your approval** before running a tool, list that
+tool under `human_in_the_loop.approval_required_tools` in your user config.
+When the agent tries to use it, the UI shows an **Approve / Reject** prompt.
+Leave the list empty to never pause.
+
+## Step 7 — Run the workshop UI
+
+```bash
+uv run streamlit run app/streamlit.py
+```
+
+In the browser you get:
+- **Sidebar** — switch models, start/resume sessions, see your tools/MCPs/skills.
+- **Chat** — talk to your agent; approve/reject HITL prompts inline.
+- **Evaluate** — run the evaluation (Step 9) with one click.
+
+Sessions are stored in AgentCore Memory, so you can close the UI and **resume an
+old conversation later** from the sidebar.
+
+Prefer the terminal? `uv run python app/cli.py chat`.
+
+## Step 8 — Deploy to AgentCore Runtime
+
+Build the container, push it, and create the Runtime:
+
+```bash
+scripts/deploy.sh                                         # builds + pushes image
+terraform -chdir=infra/terraform apply \
+  -var user_name=your-name -var image_tag=$(git rev-parse --short HEAD)
+```
+
+**Test in the AgentCore playground:**
+AWS Console → **Bedrock AgentCore → Runtimes** → select `awsworkshop_<you>` →
+**Test** / **Invoke**, and send a prompt. Or run `scripts/smoke_test.sh`.
+
+## Step 9 — Evaluate your agent (LLM-as-a-judge)
+
+Edit [`configs/eval/judge.yaml`](configs/eval/judge.yaml) — describe, in plain
+English, what a *good* answer looks like. Then run it:
+
+- **In the UI:** open the **Evaluate** tab → *Run evaluation*.
+- **In the terminal:** `uv run python evals/run_eval.py`
+
+You get per-criterion scores (1–5), a pass/fail verdict against your threshold,
+and a readable report saved in `evals/reports/`.
+
+## Step 10 — Observability
+
+AgentCore tracing is always on — view runs in the AWS Console under
+**Bedrock AgentCore → Observability** and **CloudWatch Logs**.
+
+To also send traces to **Langfuse**: set `observability.langfuse.enabled: true`
+in your user config and put `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` /
+`LANGFUSE_HOST` in `.env`.
+
+---
 
 ## Repository layout
 
-| Path | Purpose |
-|------|---------|
-| `src/workshop_agent/` | Agent runtime, tools, memory, guardrails, observability |
-| `app/streamlit.py` | Workshop UI |
-| `configs/` | User, guardrail, and eval configs (the main editing surface) |
-| `tools/`, `skills/`, `mcp/` | Drop-in extension points |
-| `infra/terraform/` | Per-user infrastructure |
-| `evals/` | LLM-as-a-judge evaluation |
-| `claude_docs/` | Plans, ADRs, session summaries |
+| Path | What it is | You edit it? |
+|------|-----------|--------------|
+| `configs/` | User, guardrail, and eval config | ✅ Yes — main surface |
+| `tools/` | Your drop-in tools | ✅ Yes |
+| `skills/` | Your skills | ✅ Yes |
+| `mcp/mcp_servers.json` | External MCP server URLs | ✅ Yes |
+| `app/` | Streamlit UI + CLI | Rarely |
+| `evals/` | LLM-as-a-judge evaluation | Rarely |
+| `infra/terraform/` | Per-user infrastructure | Rarely |
+| `src/workshop_agent/` | The agent harness | ❌ No |
+| `claude_docs/` | Plan, ADRs, API reference | Reference |
+
+The harness public API is documented in
+[`claude_docs/architecture/harness_api.md`](claude_docs/architecture/harness_api.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| `MemoryNotConfiguredError` | `AGENTCORE_MEMORY_ID` missing in `.env` — re-run the Step 2 `env_export` command. |
+| `AccessDeniedException` from Bedrock | Enable model access in the Bedrock console (see Prerequisites). |
+| Agent can't be reached / wrong user | Check `WORKSHOP_USER` in `.env` matches a file in `configs/users/`. |
+| Terraform `user_name` rejected | Use lowercase letters, digits, hyphens only — max 20 chars. |
+
+## Tear down
+
+When you are done, remove everything you created:
+
+```bash
+scripts/teardown.sh         # or: terraform -chdir=infra/terraform destroy -var user_name=your-name
+```
+
+## Development
+
+```bash
+uv run python tests/run_all_tests.py     # run all tests
+uv run ruff check .                      # lint
+```

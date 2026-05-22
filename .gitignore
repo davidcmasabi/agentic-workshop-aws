@@ -45,7 +45,7 @@ override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
-.terraform.lock.hcl
+# .terraform.lock.hcl is committed on purpose for reproducible provider versions
 
 # ---- Streamlit ----
 .streamlit/secrets.toml

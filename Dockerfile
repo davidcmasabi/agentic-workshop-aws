@@ -18,7 +18,8 @@ FROM public.ecr.aws/docker/library/python:3.13.2-slim
 WORKDIR /app
 
 # Copy dependency manifest first for layer caching.
-COPY pyproject.toml .
+# README.md is required because pyproject.toml declares it as the package readme.
+COPY pyproject.toml README.md ./
 
 # Copy application source and required config files.
 COPY src/ src/

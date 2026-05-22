@@ -61,17 +61,23 @@ and **Amazon Nova Lite** in your region.
 
 This creates your own isolated AWS resources, all named `awsworkshop-<you>-…`.
 
+First create your Terraform variables file (this is read by every `terraform`
+command and by `scripts/deploy.sh`, so you only set your name once):
+
 ```bash
 cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars   # then edit: set user_name = "your-name"
 terraform init
-terraform apply -var user_name=your-name      # lowercase letters, digits, hyphens
+terraform apply
 ```
+
+`user_name` must be lowercase letters, digits, and hyphens (max 20 chars).
 
 This provisions: AgentCore Memory, a Bedrock Guardrail, an ECR repository, IAM
 roles, and a CloudWatch log group. (The AgentCore Runtime is created later in
 Step 8, once your container image exists.)
 
-Optional — give yourself a DNS name: add `-var hosted_zone_id=<your-zone-id>`.
+Optional — give yourself a DNS name: set `hosted_zone_id` in `terraform.tfvars`.
 
 See [`infra/terraform/README.md`](infra/terraform/README.md) for details.
 
@@ -193,19 +199,17 @@ Prefer the terminal? `uv run python app/cli.py chat`.
 
 ## Step 8 — Deploy to AgentCore Runtime
 
-Build the container, push it, and create the Runtime:
+One command builds the container image, pushes it to ECR, creates (or updates)
+the AgentCore Runtime, and wires CloudWatch log delivery:
 
 ```bash
-scripts/deploy.sh                                         # builds + pushes image
-terraform -chdir=infra/terraform apply \
-  -var user_name=your-name \
-  -var create_runtime=true \
-  -var image_tag=$(git rev-parse --short HEAD)
+scripts/deploy.sh
 ```
 
-`create_runtime` defaults to `false` so the first apply (Step 1) safely skips the Runtime
-when no image exists yet. Pass `-var create_runtime=true` together with a real `-var image_tag=<tag>`
-on this second apply to actually create the AgentCore Runtime.
+`deploy.sh` reads `terraform.tfvars` for your `user_name` and runs Terraform
+for you — the Runtime (`create_runtime`) is created automatically on this first
+deploy once the image exists. Re-run `scripts/deploy.sh` any time you change
+your tools or config to roll out a new image.
 
 **Test in the AgentCore playground:**
 AWS Console → **Bedrock AgentCore → Runtimes** → select `awsworkshop_<you>` →

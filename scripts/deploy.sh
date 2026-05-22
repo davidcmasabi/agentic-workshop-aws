@@ -95,7 +95,7 @@ echo ""
 echo "[2/5] Building Docker image: ${FULL_IMAGE} ..."
 docker build \
   --provenance=false \
-  --platform linux/amd64 \
+  --platform linux/arm64 \
   -t "${FULL_IMAGE}" \
   "${REPO_ROOT}"
 
@@ -221,4 +221,4 @@ echo "  Image       : ${FULL_IMAGE}"
 echo ""
 echo "Next steps:"
 echo "  1. Run scripts/smoke_test.sh to verify the deployment"
-echo "  2. Update your .env: terraform -chdir=${TF_DIR} output -raw env_export"
+echo "  2. Fill your user config: terraform -chdir=${TF_DIR} output -raw user_config_yaml"

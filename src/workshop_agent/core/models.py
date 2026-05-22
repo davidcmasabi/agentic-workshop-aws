@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 MODEL_ID_MAP: dict[str, str] = {
     "haiku": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     "nova-lite": "us.amazon.nova-lite-v1:0",
-    "sonnet-4.6": "us.anthropic.claude-sonnet-4-6-v1:0",
+    "sonnet-4.6": "us.anthropic.claude-sonnet-4-6",
 }
 
 def resolve_model_id(model_alias: str) -> str:

@@ -151,7 +151,7 @@ data "aws_iam_policy_document" "memory_assume_role" {
 resource "aws_iam_role" "memory" {
   name               = "${local.name_prefix}-memory-role"
   assume_role_policy = data.aws_iam_policy_document.memory_assume_role.json
-  description        = "Memory execution role for ${local.name_prefix} — enables async strategy extraction"
+  description        = "Memory execution role for ${local.name_prefix} - enables async strategy extraction"
 
   tags = {
     Name = "${local.name_prefix}-memory-role"

@@ -17,7 +17,9 @@ from workshop_agent.config.schemas import (
 
 logger = logging.getLogger(__name__)
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+# loader.py lives at <root>/src/workshop_agent/config/loader.py — the repo
+# root is 3 parents up (config -> workshop_agent -> src -> root).
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def load_active_user_config(

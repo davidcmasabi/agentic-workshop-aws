@@ -58,9 +58,11 @@ resource "aws_bedrock_guardrail" "this" {
       for_each = local.content_filter_map
 
       content {
-        type            = filters_config.value
-        input_strength  = upper(try(local.guardrail_cfg.content_filters[filters_config.key], "NONE"))
-        output_strength = upper(try(local.guardrail_cfg.content_filters[filters_config.key], "NONE"))
+        type           = filters_config.value
+        input_strength = upper(try(local.guardrail_cfg.content_filters[filters_config.key], "NONE"))
+        # Bedrock requires PROMPT_ATTACK output strength to be NONE — prompt
+        # attacks are an input-only concern.
+        output_strength = filters_config.value == "PROMPT_ATTACK" ? "NONE" : upper(try(local.guardrail_cfg.content_filters[filters_config.key], "NONE"))
       }
     }
   }
@@ -106,5 +108,5 @@ resource "aws_bedrock_guardrail" "this" {
 # and increments on each apply that changes the guardrail.
 resource "aws_bedrock_guardrail_version" "this" {
   guardrail_arn = aws_bedrock_guardrail.this.guardrail_arn
-  description   = "Managed by Terraform — ${local.name_prefix}"
+  description   = "Managed by Terraform - ${local.name_prefix}"
 }

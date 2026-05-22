@@ -6,7 +6,7 @@ active_user: example-user
 
 aws:
   region: us-east-1
-  profile: ""  # empty = default credential chain / container role
+  profile: ""  # local AWS profile; empty = default chain / container role
 
 observability:
   langfuse:
@@ -22,7 +22,7 @@ models:
     id: us.amazon.nova-lite-v1:0
     fallback: us.anthropic.claude-haiku-4-5-20251001-v1:0
   sonnet-4.6:
-    id: us.anthropic.claude-sonnet-4-6-v1:0
+    id: us.anthropic.claude-sonnet-4-6
     fallback: us.anthropic.claude-haiku-4-5-20251001-v1:0
 
 agent:

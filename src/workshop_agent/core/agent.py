@@ -60,7 +60,12 @@ def create_agent(
     temperature = harness_config.agent.temperature
 
     model = build_model(model_alias, region=region, temperature=temperature)
-    fallback_model = build_fallback_model(model_alias, region=region, temperature=temperature)
+    fallback_model = build_fallback_model(
+        model_alias,
+        region=region,
+        temperature=temperature,
+        models_config=harness_config.models,
+    )
 
     middleware = _build_middleware_with_fallback(
         user_config, harness_config, fallback_model

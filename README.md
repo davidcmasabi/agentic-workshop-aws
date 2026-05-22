@@ -274,3 +274,12 @@ scripts/teardown.sh         # or: terraform -chdir=infra/terraform destroy -var 
 uv run python tests/run_all_tests.py     # run all tests
 uv run ruff check .                      # lint
 ```
+
+## Known discrepancies (intentional)
+
+The following items are deliberately absent from this workshop scaffold. They represent production-hardening concerns that are out of scope for the learning exercise.
+
+- **No PromptRegistry / prompt content-hash.** Prompts are plain Python strings in `src/workshop_agent/core/prompts.py`. A production system would version and hash prompts to detect silent regressions.
+- **No `_schema_version` on agent state.** `AgentState` does not carry a schema version field. A deployed agent with long-lived checkpointer state would need versioned migration.
+- **Prompts as Python strings, not YAML.** The system prompt is inline in `prompts.py` for simplicity. A production harness would load prompts from YAML files so non-engineers can edit them without touching code.
+- **No CI/CD workflows.** There are no GitHub Actions or CodeBuild pipeline definitions. Participants deploy manually via `scripts/deploy.sh` to keep the focus on agent concepts.

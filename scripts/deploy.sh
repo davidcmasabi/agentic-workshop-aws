@@ -168,7 +168,24 @@ done
 # ---------------------------------------------------------------------------
 echo ""
 echo "[5/5] Configuring CloudWatch log delivery ..."
-RUNTIME_ARN="arn:aws:bedrock-agentcore:${AWS_REGION}:${AWS_ACCOUNT_ID}:runtime/${RUNTIME_ID}"
+
+# Resolve RUNTIME_ARN from Terraform state first (authoritative source);
+# fall back to describing the runtime via AWS CLI when the Terraform output
+# is empty (e.g. runtime was created outside of Terraform).
+RUNTIME_ARN="$(resolve_tf_output runtime_arn)"
+if [[ -z "${RUNTIME_ARN}" || "${RUNTIME_ARN}" == "None" ]]; then
+  echo "  Terraform runtime_arn empty — querying AWS API ..."
+  RUNTIME_ARN="$(aws bedrock-agentcore-control get-agent-runtime \
+    --agent-runtime-id "${RUNTIME_ID}" \
+    --query agentRuntimeArn \
+    --output text \
+    --region "${AWS_REGION}" 2>/dev/null || echo "")"
+fi
+if [[ -z "${RUNTIME_ARN}" || "${RUNTIME_ARN}" == "None" ]]; then
+  echo "ERROR: Could not resolve RUNTIME_ARN for runtime ID '${RUNTIME_ID}'." >&2
+  echo "       Ensure 'terraform apply' has completed or the runtime exists in AWS." >&2
+  exit 1
+fi
 VENDED_LOG_GROUP="/aws/vendedlogs/bedrock-agentcore/runtime/APPLICATION_LOGS/${RUNTIME_ID}"
 
 aws logs create-log-group \

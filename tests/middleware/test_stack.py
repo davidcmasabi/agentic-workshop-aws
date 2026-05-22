@@ -103,6 +103,38 @@ class TestBuildMiddlewareStack:
             if mock_caching in result and mock_tracking in result:
                 assert result.index(mock_caching) < result.index(mock_tracking)
 
+    def test_compaction_between_guardrail_and_caching(self) -> None:
+        user, harness = _make_configs()
+        mock_compaction = MagicMock(name="compaction")
+        mock_caching = MagicMock(name="caching")
+        with (
+            patch(
+                "workshop_agent.middleware.compaction.build_compaction_middleware",
+                return_value=mock_compaction,
+            ),
+            patch(
+                "workshop_agent.middleware.caching.build_caching_middleware",
+                return_value=mock_caching,
+            ),
+        ):
+            result = build_middleware_stack(user, harness)
+            assert mock_compaction in result
+            assert mock_caching in result
+            assert result.index(mock_compaction) < result.index(mock_caching)
+
+    def test_compaction_disabled_when_trigger_zero(self) -> None:
+        user, harness = _make_configs()
+        harness.agent.compaction_trigger_messages = 0
+        with patch(
+            "workshop_agent.middleware.compaction.build_compaction_middleware",
+            return_value=None,
+        ) as mock_build:
+            result = build_middleware_stack(user, harness)
+            mock_build.assert_called_once()
+            assert all(
+                getattr(m, "name", None) != "compaction" for m in result
+            )
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

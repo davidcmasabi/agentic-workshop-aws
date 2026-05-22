@@ -220,6 +220,8 @@ for skill in info["skills"]:
 | `aws.region` | `us-east-1` | AWS region for all resources. |
 | `aws.profile` | `""` | AWS profile; empty = default credential chain / container role. |
 | `observability.langfuse.host` | `https://cloud.langfuse.com` | Langfuse server URL (non-secret). |
+| `agent.compaction_trigger_messages` | `50` | Summarise conversation when this many messages accumulate. `0` disables compaction. |
+| `agent.compaction_keep_messages` | `20` | Number of most-recent messages to retain after compaction. |
 
 ### Per-User Config (`configs/users/<user>.yaml`)
 
@@ -264,10 +266,11 @@ observability:
 Middleware is applied in this order on every invocation:
 
 1. **Bedrock Guardrails** (`before_agent`) — blocks harmful input before any LLM spend. Skipped when `aws.guardrail_id` in the user YAML is empty.
-2. **Prompt Caching** (`wrap_model_call`) — caches the system prompt + tool definitions via `BedrockPromptCachingMiddleware`.
-3. **Model Fallback** (`wrap_model_call`) — automatically retries with the fallback model on provider errors.
-4. **Token Tracking** (`after_model`) — logs `input_tokens`, `output_tokens`, `cache_read_input_tokens`, and reasoning block counts.
-5. **HITL** (`wrap_tool_call`) — gates destructive tool calls on human approval. Skipped when `enabled: false` or `approval_required_tools` is empty.
+2. **Context Compaction** (`before_model`) — summarises old messages when the conversation exceeds `agent.compaction_trigger_messages` (default 50), retaining the most recent `agent.compaction_keep_messages` (default 20). Uses a dedicated haiku summariser to avoid recursive middleware. Disabled when `compaction_trigger_messages: 0`.
+3. **Prompt Caching** (`wrap_model_call`) — caches the system prompt + tool definitions via `BedrockPromptCachingMiddleware`.
+4. **Model Fallback** (`wrap_model_call`) — automatically retries with the fallback model on provider errors.
+5. **Token Tracking** (`after_model`) — logs `input_tokens`, `output_tokens`, `cache_read_input_tokens`, and reasoning block counts.
+6. **HITL** (`wrap_tool_call`) — gates destructive tool calls on human approval. Skipped when `enabled: false` or `approval_required_tools` is empty.
 
 ---
 

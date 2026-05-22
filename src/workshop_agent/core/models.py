@@ -20,13 +20,6 @@ MODEL_ID_MAP: dict[str, str] = {
     "sonnet-4.6": "us.anthropic.claude-sonnet-4-6-v1:0",
 }
 
-FALLBACK_ID_MAP: dict[str, str] = {
-    "haiku": "us.amazon.nova-lite-v1:0",
-    "nova-lite": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-    "sonnet-4.6": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-}
-
-
 def resolve_model_id(model_alias: str) -> str:
     """Resolve a friendly model alias to a Bedrock model ID.
 
@@ -39,16 +32,29 @@ def resolve_model_id(model_alias: str) -> str:
     return MODEL_ID_MAP.get(model_alias, model_alias)
 
 
-def resolve_fallback_id(model_alias: str) -> str:
-    """Resolve a fallback model ID for the given primary alias.
+def resolve_fallback_id(model_alias: str, models_config: Any = None) -> str:
+    """Resolve a fallback model ID from the harness config's models section.
+
+    Config is the single source of truth. Falls back to haiku when the alias
+    is not in the config (e.g. a raw Bedrock ID was passed as model_alias).
 
     Args:
         model_alias: Primary model alias.
+        models_config: ModelsConfig from HarnessConfig (optional). When None,
+            falls back to the canonical MODEL_ID_MAP default (haiku).
 
     Returns:
-        Fallback Bedrock model ID.
+        Fallback Bedrock model ID string.
     """
-    return FALLBACK_ID_MAP.get(model_alias, MODEL_ID_MAP["haiku"])
+    if models_config is not None:
+        normalized = model_alias.replace("-", "_").replace(".", "_")
+        entry = (
+            getattr(models_config, normalized, None)
+            or getattr(models_config, model_alias.replace(".", "_"), None)
+        )
+        if entry is not None and hasattr(entry, "fallback"):
+            return entry.fallback
+    return MODEL_ID_MAP.get("haiku", "us.anthropic.claude-haiku-4-5-20251001-v1:0")
 
 
 def get_boto3_session(region: str = "us-east-1", profile: str = "") -> Any:
@@ -99,6 +105,10 @@ def build_model(
     model_id = resolve_model_id(model_alias)
     boto_config = Config(retries={"max_attempts": 5, "mode": "standard"})
     logger.info("Building primary model: %s -> %s", model_alias, model_id)
+    # NOTE: stream_usage=True is NOT supported by the installed langchain-aws
+    # (ChatBedrockConverse has no stream_usage field as of langchain-aws==1.4.3).
+    # When the library adds support, pass stream_usage=True here so that the
+    # token-tracking middleware receives non-zero counts on streamed UI calls.
     return init_chat_model(
         model_id,
         model_provider="bedrock_converse",
@@ -112,20 +122,27 @@ def build_fallback_model(
     model_alias: str,
     region: str = "us-east-1",
     temperature: float = 0.0,
+    models_config: Any = None,
 ) -> Any:
     """Build the fallback chat model for ModelFallbackMiddleware.
+
+    The fallback ID is read from the harness config's models section so that
+    config.yaml is the single source of truth. When models_config is None
+    (e.g. in tests that do not load config.yaml), a safe default is used.
 
     Args:
         model_alias: Primary model alias — fallback is derived from this.
         region: AWS region name.
         temperature: Model temperature.
+        models_config: ModelsConfig from HarnessConfig. Pass this to use
+            config.yaml fallback values instead of module-level defaults.
 
     Returns:
         Raw ChatBedrockConverse instance for the fallback model.
     """
     from langchain.chat_models import init_chat_model
 
-    fallback_id = resolve_fallback_id(model_alias)
+    fallback_id = resolve_fallback_id(model_alias, models_config=models_config)
     boto_config = Config(retries={"max_attempts": 5, "mode": "standard"})
     logger.info("Building fallback model: %s", fallback_id)
     return init_chat_model(

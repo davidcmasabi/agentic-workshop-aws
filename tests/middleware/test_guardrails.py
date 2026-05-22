@@ -58,11 +58,16 @@ class TestBedrockGuardrailMiddleware:
             region_name="us-east-1",
         )
         assert middleware._client is None
-        with patch("boto3.client") as mock_boto:
-            mock_boto.return_value = MagicMock()
+        mock_session = MagicMock()
+        mock_client = MagicMock()
+        mock_session.client.return_value = mock_client
+        with patch(
+            "workshop_agent.core.models.get_boto3_session",
+            return_value=mock_session,
+        ):
             client = middleware._get_client()
-            assert client is not None
-            mock_boto.assert_called_once_with("bedrock-runtime", region_name="us-east-1")
+            assert client is mock_client
+            mock_session.client.assert_called_once_with("bedrock-runtime")
 
 
 class TestBuildGuardrailMiddleware:

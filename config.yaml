@@ -30,6 +30,8 @@ agent:
   recursion_limit: 1000
   prompt_cache_ttl: 5m
   max_tokens: 4096
+  compaction_trigger_messages: 50  # summarise after this many messages; 0 = disabled
+  compaction_keep_messages: 20     # messages to retain after compaction
 
 paths:
   tools_dir: tools

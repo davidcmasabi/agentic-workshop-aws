@@ -25,6 +25,7 @@ _TEST_MODULES = [
     "tests/middleware/test_guardrails.py",
     "tests/middleware/test_hitl.py",
     "tests/middleware/test_caching.py",
+    "tests/middleware/test_compaction.py",
     "tests/middleware/test_stack.py",
     "tests/memory/test_agentcore_memory.py",
     "tests/extensions/test_tools.py",

@@ -47,11 +47,12 @@ class BedrockGuardrailMiddleware:
         self._client: Any = None
 
     def _get_client(self) -> Any:
-        """Lazily create the Bedrock runtime client (deferred until first call)."""
+        """Lazily create the Bedrock runtime client via the shared credential helper."""
         if self._client is None:
-            import boto3
+            from workshop_agent.core.models import get_boto3_session
 
-            self._client = boto3.client("bedrock-runtime", region_name=self._region)
+            session = get_boto3_session(region=self._region)
+            self._client = session.client("bedrock-runtime")
         return self._client
 
     def _check_guardrail(self, text: str, source: str) -> bool:

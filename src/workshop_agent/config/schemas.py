@@ -58,6 +58,14 @@ class AgentSection(BaseModel):
     recursion_limit: int = Field(default=1000, ge=10, le=5000)
     prompt_cache_ttl: str = Field(default="5m")
     max_tokens: int = Field(default=4096)
+    compaction_trigger_messages: int = Field(
+        default=50,
+        description="Summarise when this many messages accumulate. 0 = disabled.",
+    )
+    compaction_keep_messages: int = Field(
+        default=20,
+        description="Messages to retain after compaction.",
+    )
 
 
 class PathsConfig(BaseModel):

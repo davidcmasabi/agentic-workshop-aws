@@ -2,10 +2,11 @@
 
 Order (cheapest guards first, as required by the skill):
   1. input guardrail   (before_agent — short-circuits before any LLM spend)
-  2. prompt caching    (wrap_model_call — caches stable content)
-  3. model fallback    (wrap_model_call — swap model on provider error)
-  4. token tracking    (after_model — log usage after each LLM call)
-  5. HITL              (wrap_tool_call — gate destructive tool calls)
+  2. compaction        (before_model — summarise long context before LLM spend)
+  3. prompt caching    (wrap_model_call — caches stable content)
+  4. model fallback    (wrap_model_call — swap model on provider error)
+  5. token tracking    (after_model — log usage after each LLM call)
+  6. HITL              (wrap_tool_call — gate destructive tool calls)
 
 Output guardrail via model guardrail_config is handled server-side.
 """
@@ -40,6 +41,10 @@ def build_middleware_stack(
     guardrail = _add_guardrail(user_config, harness_config)
     if guardrail is not None:
         stack.append(guardrail)
+
+    compaction = _add_compaction(harness_config)
+    if compaction is not None:
+        stack.append(compaction)
 
     caching = _add_caching(harness_config)
     if caching is not None:
@@ -78,6 +83,24 @@ def _add_guardrail(user_config: UserConfig, harness_config: HarnessConfig) -> An
         guardrail_id=user_config.aws.guardrail_id,
         guardrail_version=user_config.aws.guardrail_version,
         region_name=harness_config.aws.region,
+    )
+
+
+def _add_compaction(harness_config: HarnessConfig) -> Any | None:
+    """Build and return context compaction middleware.
+
+    Args:
+        harness_config: Harness defaults containing compaction thresholds.
+
+    Returns:
+        SummarizationMiddleware or None when disabled.
+    """
+    from workshop_agent.middleware.compaction import build_compaction_middleware
+
+    return build_compaction_middleware(
+        trigger_messages=harness_config.agent.compaction_trigger_messages,
+        keep_messages=harness_config.agent.compaction_keep_messages,
+        region=harness_config.aws.region,
     )
 
 

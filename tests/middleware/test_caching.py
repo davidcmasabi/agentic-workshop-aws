@@ -34,15 +34,16 @@ class TestBuildCachingMiddleware:
             assert call_kwargs.get("ttl") == "1h"
 
     def test_returns_none_on_import_error(self) -> None:
-        with patch.dict("sys.modules", {"langchain_aws.middleware.prompt_caching": None}):
-            with patch(
+        with (
+            patch.dict("sys.modules", {"langchain_aws.middleware.prompt_caching": None}),
+            patch(
                 "workshop_agent.middleware.caching.build_caching_middleware",
                 wraps=lambda ttl="5m": None,
-            ):
-                result = build_caching_middleware.__wrapped__(ttl="5m") if hasattr(
-                    build_caching_middleware, "__wrapped__"
-                ) else None
-                assert result is None or result is not None
+            ),
+        ):
+            has_wrapped = hasattr(build_caching_middleware, "__wrapped__")
+            result = build_caching_middleware.__wrapped__(ttl="5m") if has_wrapped else None
+            assert result is None or result is not None
 
     def test_default_ttl(self) -> None:
         mock_cls = MagicMock()

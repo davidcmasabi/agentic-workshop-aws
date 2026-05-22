@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -93,7 +92,7 @@ class TestBuildModelLazy:
             mock_init.return_value = MagicMock()
             from workshop_agent.core.models import build_model
 
-            model = build_model("haiku", region="us-east-1")
+            build_model("haiku", region="us-east-1")
             mock_init.assert_called_once()
             call_args = mock_init.call_args
             assert call_args[0][0] == MODEL_ID_MAP["haiku"]

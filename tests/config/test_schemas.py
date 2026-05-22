@@ -15,7 +15,6 @@ from workshop_agent.config.schemas import (
     AgentState,
     AwsConfig,
     CapabilitiesConfig,
-    EvalCriterion,
     ErrorEvent,
     FinalAnswerEvent,
     GuardrailConfig,

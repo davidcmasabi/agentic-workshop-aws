@@ -25,7 +25,6 @@ from evals.judges.judge import (
     _compute_overall,
     _extract_criterion_scores,
     judge_case,
-    _build_judge_llm,
 )
 
 

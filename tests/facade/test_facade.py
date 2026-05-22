@@ -1,11 +1,10 @@
-"""Tests for facade.py and the _process_event helper — no AWS needed."""
+"""Tests for facade.py and its helpers — no AWS needed."""
 
 from __future__ import annotations
 
-import asyncio
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -210,6 +209,43 @@ class TestWorkshopAgentSessions:
         wa = WorkshopAgent(mock_env, MagicMock(), mock_user, mock_harness)
         result = wa.get_history("t1")
         assert result == []
+
+
+class TestBuildConfig:
+    def test_dual_writes_thread_and_actor_id(self) -> None:
+        config = _build_config("thread-1", "actor-1", 1000)
+        assert config["configurable"]["thread_id"] == "thread-1"
+        assert config["configurable"]["actor_id"] == "actor-1"
+        assert config["metadata"]["thread_id"] == "thread-1"
+        assert config["metadata"]["actor_id"] == "actor-1"
+
+    def test_sets_recursion_limit(self) -> None:
+        config = _build_config("t", "a", 500)
+        assert config["recursion_limit"] == 500
+
+
+class TestDetectPendingInterrupt:
+    def test_no_interrupt_returns_none(self) -> None:
+        agent = MagicMock()
+        agent.get_state.return_value = MagicMock(interrupts=())
+        assert _detect_pending_interrupt(agent, {}, "t1") is None
+
+    def test_pending_interrupt_returns_hitl_event(self) -> None:
+        agent = MagicMock()
+        interrupt = MagicMock(value={"tool": "delete_file", "args": {"path": "x"}})
+        agent.get_state.return_value = MagicMock(interrupts=(interrupt,))
+        event = _detect_pending_interrupt(agent, {}, "t1")
+        assert event == {
+            "type": "hitl_approval",
+            "tool_name": "delete_file",
+            "tool_args": {"path": "x"},
+            "thread_id": "t1",
+        }
+
+    def test_get_state_failure_returns_none(self) -> None:
+        agent = MagicMock()
+        agent.get_state.side_effect = RuntimeError("no checkpointer")
+        assert _detect_pending_interrupt(agent, {}, "t1") is None
 
 
 if __name__ == "__main__":

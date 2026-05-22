@@ -44,6 +44,12 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "SIM"]
 
+[tool.ruff.lint.per-file-ignores]
+# Test files insert src/ onto sys.path before importing so each file runs
+# standalone; this intentionally places imports after a statement. Long
+# assertion/mock-setup lines are also tolerated in tests.
+"tests/**" = ["E402", "I001", "E501"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true

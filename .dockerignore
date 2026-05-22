@@ -1,0 +1,12 @@
+.env
+.venv
+__pycache__
+tests/
+*.pyc
+.git
+.ruff_cache
+.mypy_cache
+.pytest_cache
+infra/
+claude_docs/
+evals/reports/

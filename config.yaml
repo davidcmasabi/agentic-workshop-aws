@@ -1,0 +1,29 @@
+# Harness defaults. Participants normally edit configs/users/<name>.yaml,
+# not this file. These values apply unless a per-user config overrides them.
+
+aws:
+  region: us-east-1
+
+# The three models offered in the workshop. `id` is the Bedrock model id;
+# `fallback` is used automatically if the primary model errors.
+models:
+  haiku:
+    id: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    fallback: us.amazon.nova-lite-v1:0
+  nova-lite:
+    id: us.amazon.nova-lite-v1:0
+    fallback: us.anthropic.claude-haiku-4-5-20251001-v1:0
+  sonnet-4.6:
+    id: us.anthropic.claude-sonnet-4-6-v1:0
+    fallback: us.anthropic.claude-haiku-4-5-20251001-v1:0
+
+agent:
+  temperature: 0
+  recursion_limit: 1000
+  prompt_cache_ttl: 5m
+  max_tokens: 4096
+
+paths:
+  tools_dir: tools
+  skills_dir: skills
+  mcp_config: mcp/mcp_servers.json

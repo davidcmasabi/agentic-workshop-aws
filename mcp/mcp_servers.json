@@ -1,0 +1,15 @@
+{
+  "_comment": "External MCP servers. Add entries here, then list the names you want in your configs/users/<name>.yaml under mcp_servers. Only streamable-HTTP URLs are supported. We do not host an MCP server.",
+  "mcpServers": {
+    "deepwiki": {
+      "url": "https://mcp.deepwiki.com/mcp",
+      "transport": "streamable_http",
+      "description": "Ask questions about any public GitHub repository. Free, no authentication."
+    },
+    "aws-knowledge": {
+      "url": "https://knowledge-mcp.global.api.aws",
+      "transport": "streamable_http",
+      "description": "Official AWS documentation, code samples and API knowledge. Free, no authentication."
+    }
+  }
+}

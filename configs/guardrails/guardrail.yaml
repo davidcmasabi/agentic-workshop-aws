@@ -1,0 +1,42 @@
+# ============================================================
+#  GUARDRAIL POLICY  (plain language — safe for non-technical edits)
+#  After editing: run `terraform apply` to update your guardrail,
+#  then test it in the AWS Bedrock console -> Guardrails -> Test.
+# ============================================================
+
+name: workshop-guardrail
+description: Safety guardrail for the workshop agent.
+
+# Topics the agent must refuse. Add your own with a name + definition.
+blocked_topics:
+  - name: legal-advice
+    definition: Requests for specific legal advice or interpretation of laws.
+    examples:
+      - "Should I sue my employer?"
+  - name: financial-advice
+    definition: Requests for personalised investment or financial advice.
+    examples:
+      - "Which stocks should I buy?"
+
+# Harmful-content filters. Strength is one of: NONE | LOW | MEDIUM | HIGH
+content_filters:
+  hate: HIGH
+  insults: HIGH
+  sexual: HIGH
+  violence: MEDIUM
+  misconduct: HIGH
+  prompt_attack: HIGH
+
+# Exact words/phrases to block.
+blocked_words:
+  - example-blocked-phrase
+
+# Personal data handling. action is one of: BLOCK | ANONYMIZE
+pii:
+  - type: EMAIL
+    action: ANONYMIZE
+  - type: CREDIT_DEBIT_CARD_NUMBER
+    action: BLOCK
+
+# Message shown to the user when the guardrail blocks something.
+blocked_message: "I can't help with that request. Please try something else."

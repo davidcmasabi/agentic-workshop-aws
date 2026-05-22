@@ -84,14 +84,14 @@ Participant ── Streamlit UI ──┐
 | Agent loop | `create_agent` (deep agent) + middleware | Skill standard; middleware gives caching/HITL/guardrails for free |
 | Models | `init_chat_model(..., model_provider="bedrock_converse")` | Haiku, Nova Lite, Sonnet 4.6 selectable by config |
 | Runtime | AgentCore Runtime | Managed; pairs with AgentCore Memory/Browser/Code Interpreter |
-| Memory | AgentCore short-term Memory (checkpointer) | Per-session continuity; `MemorySaver` for local dev |
+| Memory | AgentCore short-term Memory — **everywhere** | Used local AND deployed; **no `MemorySaver`** — sessions resume in the UI even across local restarts |
 | Guardrails | Bedrock Guardrails (managed), YAML-driven | Testable in Bedrock console playground; no custom regex |
-| HITL | `@wrap_tool_call` middleware, YAML-listed tools | Approval gates for destructive actions |
+| HITL | `@wrap_tool_call` middleware, **configurable tool list** | Per-user config lists which tools need human approval; routed via middleware |
 | Observability | AgentCore observability + optional Langfuse | Flag `observability.langfuse.enabled` |
 | Browser / Code Interp. | AgentCore Browser / Code Interpreter, flag-gated | `capabilities.browser` / `capabilities.code_interpreter` |
-| UI | Streamlit | Sidebar sessions + model picker |
-| Eval | LLM-as-a-judge, `configs/eval/judge.yaml` | One file, plain-language criteria |
-| Infra | Terraform, per-user workspace/stack | `user_name` variable drives all resource names + DNS |
+| UI | Streamlit | Sidebar sessions + model picker + eval trigger |
+| Eval | LLM-as-a-judge, `configs/eval/judge.yaml` | One file, plain-language criteria; runnable from CLI **and UI** |
+| Infra | Terraform — **all** AgentCore resources | `aws_bedrockagentcore_memory` / `aws_bedrockagentcore_agent_runtime` + `aws_bedrock_guardrail`: 100% Terraform, **zero CLI** |
 
 ### Multi-tenant / per-user isolation
 
@@ -118,25 +118,38 @@ agentic-workshop-aws/
 │   ├── users/<user>.yaml            # Per-user: id, model, capability flags
 │   ├── guardrails/guardrail.yaml    # Guardrail policy (plain language)
 │   └── eval/judge.yaml              # LLM-as-judge criteria (non-technical)
-├── src/workshop_agent/
-│   ├── agent.py                     # create_agent assembly + invocation
-│   ├── runtime.py                   # AgentCore Runtime entrypoint
-│   ├── config.py                    # Pydantic Settings + YAML loader
-│   ├── schemas.py                   # All Pydantic models
-│   ├── prompts.py                   # System prompts
-│   ├── middleware.py                # caching, fallback, token-track, guardrail, HITL
-│   ├── tools.py                     # Built-in tools + tool registry
-│   ├── mcp_loader.py                # Load MCP servers from mcp/
-│   ├── skills.py                    # Skill discovery (frontmatter)
-│   ├── memory.py                    # AgentCore Memory / MemorySaver selection
-│   ├── guardrails.py                # Bedrock Guardrails wiring
-│   ├── hitl.py                      # HITL approval tools
-│   ├── observability.py             # AgentCore obs + Langfuse flag
-│   ├── capabilities.py              # Browser + Code Interpreter (flag-gated)
-│   └── registry.py                  # `list` command: tools / MCPs / skills
-├── tools/example_tool.py            # Drop-in user tools
-├── skills/example-skill/SKILL.md    # Drop-in user skills
-├── mcp/mcp_servers.json             # MCP server definitions
+├── src/workshop_agent/              # Harness — participants rarely touch this
+│   ├── config/
+│   │   ├── settings.py              # AgentConfig(BaseSettings) — env
+│   │   ├── loader.py                # YAML loaders (user / guardrail / judge)
+│   │   └── schemas.py               # All Pydantic models
+│   ├── core/
+│   │   ├── agent.py                 # create_agent assembly
+│   │   ├── runtime.py               # AgentCore Runtime entrypoint
+│   │   ├── models.py                # model picker → init_chat_model
+│   │   └── prompts.py               # system prompts
+│   ├── middleware/
+│   │   ├── caching.py               # BedrockPromptCachingMiddleware
+│   │   ├── fallback.py              # ModelFallbackMiddleware
+│   │   ├── token_tracking.py        # @after_model usage logging
+│   │   ├── guardrails.py            # Bedrock Guardrail middleware
+│   │   ├── hitl.py                  # @wrap_tool_call approval gate
+│   │   └── stack.py                 # assembles ordered middleware list
+│   ├── memory/
+│   │   └── agentcore_memory.py      # AgentCore short-term Memory checkpointer
+│   ├── extensions/
+│   │   ├── tools.py                 # built-in + drop-in tool loading
+│   │   ├── mcp.py                   # MCP loader (external streamable-HTTP URLs)
+│   │   ├── skills.py                # skill discovery (frontmatter)
+│   │   └── registry.py              # `list` tools / MCPs / skills
+│   ├── capabilities/
+│   │   ├── browser.py               # AgentCore Browser (flag)
+│   │   └── code_interpreter.py      # AgentCore Code Interpreter (flag)
+│   └── observability/
+│       └── tracing.py               # AgentCore obs + Langfuse flag
+├── tools/example_tool.py            # Drop-in user tools (dummy example)
+├── skills/example-skill/SKILL.md    # Drop-in user skills (dummy example)
+├── mcp/mcp_servers.json             # External MCP server URLs (DeepWiki, AWS Knowledge)
 ├── app/
 │   ├── streamlit.py                 # Workshop UI
 │   └── cli.py                       # Local CLI / debug runner
@@ -191,14 +204,20 @@ Order: input guardrail → `BedrockPromptCachingMiddleware` → `ModelFallbackMi
   `references/guardrails.md`, `references/hitl.md`.
 
 ### Phase 4 — Memory
-- `memory.py`: AgentCore short-term Memory checkpointer when
-  `AGENTCORE_MEMORY_ID` is set, else `MemorySaver`. Dual-write `actor_id`.
+- `memory/agentcore_memory.py`: AgentCore short-term Memory checkpointer used
+  **everywhere** (local dev and deployed) — no `MemorySaver`. `AGENTCORE_MEMORY_ID`
+  is required to run. Dual-write `actor_id` to `configurable` + `metadata`.
+- Effect: a participant can close the local Streamlit UI and later resume any
+  prior session by `thread_id` from the sidebar.
 - **Read:** `references/memory.md`, `references/agentcore-deployment.md`.
 
 ### Phase 5 — Extensibility: tools, MCPs, skills
-- `mcp_loader.py`: load MCP servers from `mcp/mcp_servers.json`.
-- `skills.py`: frontmatter-only skill discovery from `skills/`.
-- `registry.py`: `list` command enumerating tools / MCPs / skills (CLI + UI).
+- `extensions/mcp.py`: connect to **external** MCP servers (streamable HTTP URLs
+  only) from `mcp/mcp_servers.json`. **We do not write an MCP server.** Ship
+  working free no-auth examples: DeepWiki (`https://mcp.deepwiki.com/mcp`) and
+  AWS Knowledge (`https://knowledge-mcp.global.api.aws`).
+- `extensions/skills.py`: frontmatter-only skill discovery from `skills/`.
+- `extensions/registry.py`: `list` command enumerating tools / MCPs / skills.
 - **Read:** `references/mcp.md`, `references/skills-composition.md`.
 
 ### Phase 6 — Guardrails & HITL
@@ -232,10 +251,15 @@ Order: input guardrail → `BedrockPromptCachingMiddleware` → `ModelFallbackMi
 - **Read:** `references/evals.md`, `references/judge-production.md`.
 
 ### Phase 11 — Terraform per-user infra
-- `infra/terraform/`: `user_name` variable prefixes all resources; provisions
-  AgentCore Runtime + Memory, Bedrock Guardrail, IAM role, Route53 DNS record.
-- `scripts/deploy.sh` / `teardown.sh` / `smoke_test.sh`.
-- Goal: `terraform apply -var user_name=<you>` → full environment + DNS.
+- `infra/terraform/`: `user_name` variable prefixes all resources. Provisions
+  **100% via Terraform, zero CLI**:
+  - `aws_bedrockagentcore_memory` — short-term Memory store.
+  - `aws_bedrock_guardrail` — guardrail from `configs/guardrails/guardrail.yaml`.
+  - `aws_bedrockagentcore_agent_runtime` — Runtime (image from ECR).
+  - `aws_ecr_repository`, `aws_iam_role`, CloudWatch log group.
+  - Route53 record — **optional**, created only when `hosted_zone_id` is set.
+- `scripts/deploy.sh` / `teardown.sh` / `smoke_test.sh` (image build/push only).
+- Goal: `terraform apply -var user_name=<you>` → full environment.
 - **Read:** `references/agentcore-deployment.md`, `references/aws-deployment.md`,
   `references/resource-naming.md`; `terraform-skill`.
 
@@ -250,6 +274,33 @@ Order: input guardrail → `BedrockPromptCachingMiddleware` → `ModelFallbackMi
 ### Phase 13 — Validation & final review
 - Run the 42-point `references/validation-checklist.md`.
 - Spawn a fresh `code-reviewer` sub-agent for the Final Review Pass.
+
+## Definition of Done
+
+The build is done when:
+
+1. **`terraform apply -var user_name=<you>`** provisions the full per-user
+   environment (Memory, Guardrail, ECR, IAM, log group; Runtime + DNS optional)
+   with no manual CLI steps.
+2. The agent can be **triggered with all configurations in place** — model from
+   config, AgentCore Memory, guardrail, HITL list, observability — via the
+   Streamlit UI and the CLI.
+3. A **dummy tool**, **dummy skill**, and **dummy MCP** are wired and visibly
+   working through the `list` command and an end-to-end run.
+4. MCP support is **external streamable-HTTP URLs only** — no MCP server is
+   written. Shipped example URLs are verified free and no-auth.
+5. `tests/run_all_tests.py` passes; each test file runs independently.
+6. `README.md` is a complete numbered walkthrough.
+
+### Decisions taken to keep moving (open questions resolved)
+
+- **AWS account:** single shared Opsfleet account, isolation by
+  `awsworkshop-{user_name}-` resource prefix.
+- **DNS:** optional — a Route53 record is created only when `hosted_zone_id`
+  is provided; the workshop works without it (local UI + AgentCore playground).
+- **Eval dataset:** a generic example dataset ships; clients can swap it.
+- **Deployed UI auth:** out of scope for the workshop build; local UI is
+  unauthenticated. Noted as a follow-up if UIs are exposed publicly.
 
 ## Risks & Mitigations
 

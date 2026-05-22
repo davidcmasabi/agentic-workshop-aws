@@ -1,0 +1,179 @@
+"""AgentCore Runtime entrypoint + main() for local runs.
+
+This module is the container entrypoint. It also exposes main() for CLI use.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from workshop_agent.config.loader import (
+    load_harness_config,
+    load_user_config,
+)
+from workshop_agent.config.settings import AgentConfig
+
+logger = logging.getLogger(__name__)
+
+_agent_singleton: Any = None
+
+
+def sanitize_id(raw: str, default: str = "default") -> str:
+    """Coerce an external identifier to AgentCore thread_id / actor_id format.
+
+    AgentCore rejects values containing colons, slashes, or dots.
+    Valid pattern: [a-zA-Z0-9][a-zA-Z0-9-_]*
+
+    Args:
+        raw: Input identifier.
+        default: Value to return if raw is empty after sanitization.
+
+    Returns:
+        Sanitized identifier string.
+    """
+    if not raw:
+        return default
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)
+    if not cleaned or not cleaned[0].isalnum():
+        cleaned = "t_" + cleaned.lstrip("_-")
+    return cleaned or default
+
+
+def _get_agent(model_override: str | None = None) -> Any:
+    """Warm-startup singleton: build once per process lifetime.
+
+    Args:
+        model_override: Optional model alias to override user config.
+
+    Returns:
+        Compiled LangGraph agent.
+    """
+    global _agent_singleton
+    if _agent_singleton is not None:
+        return _agent_singleton
+
+    from workshop_agent.core.agent import create_agent
+    from workshop_agent.extensions.registry import build_tool_list
+    from workshop_agent.observability.tracing import setup_tracing
+
+    env_config = AgentConfig()
+    harness_config = load_harness_config()
+    user_config = load_user_config(env_config.workshop_user)
+
+    setup_tracing(env_config, user_config)
+
+    tools = build_tool_list(user_config, harness_config, env_config)
+    _agent_singleton = create_agent(
+        env_config, user_config, harness_config, tools, model_override
+    )
+    return _agent_singleton
+
+
+def invoke_agent(
+    agent: Any,
+    query: str,
+    thread_id: str = "default",
+    actor_id: str = "default_user",
+    recursion_limit: int = 1000,
+) -> str:
+    """Invoke the agent with proper configurable and metadata dual-write.
+
+    actor_id is written to BOTH configurable (runtime context visible to tools)
+    AND metadata (persisted in checkpointer JSONB — required for session ownership).
+
+    Args:
+        agent: Compiled LangGraph agent.
+        query: User message string.
+        thread_id: Session identifier.
+        actor_id: User / actor identifier.
+        recursion_limit: LangGraph recursion cap.
+
+    Returns:
+        Final assistant response string.
+    """
+    thread_id = sanitize_id(thread_id)
+    actor_id = sanitize_id(actor_id)
+
+    result = agent.invoke(
+        {"messages": [{"role": "user", "content": query}]},
+        config={
+            "configurable": {"thread_id": thread_id, "actor_id": actor_id},
+            "metadata": {"actor_id": actor_id, "thread_id": thread_id},
+            "recursion_limit": recursion_limit,
+        },
+    )
+    messages = result.get("messages", [])
+    if not messages:
+        return "No response generated."
+    return str(messages[-1].content)
+
+
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+    """AgentCore Runtime handler — works locally and in the managed container.
+
+    Args:
+        event: Invocation payload with keys: prompt, thread_id, actor_id.
+        context: AgentCore runtime context (optional).
+
+    Returns:
+        Dict with statusCode, response, and thread_id.
+    """
+    query = event.get("prompt", "")
+    thread_id = (
+        event.get("thread_id")
+        or event.get("session_id")
+        or getattr(context, "session_id", None)
+        or "default"
+    )
+    actor_id = event.get("actor_id", "default_user")
+
+    try:
+        agent = _get_agent()
+        response = invoke_agent(agent, query, thread_id=thread_id, actor_id=actor_id)
+        return {"statusCode": 200, "response": response, "thread_id": thread_id}
+    except Exception as exc:
+        logger.exception("Agent handler error: %s", exc)
+        return {"statusCode": 500, "response": f"Agent error: {exc}", "thread_id": thread_id}
+
+
+def _register_agentcore_app() -> Any | None:
+    """Register the BedrockAgentCoreApp entrypoint if the SDK is installed.
+
+    Returns:
+        App instance or None if SDK not available.
+    """
+    try:
+        from bedrock_agentcore.runtime import BedrockAgentCoreApp
+
+        app = BedrockAgentCoreApp()
+
+        @app.entrypoint
+        def agentcore_handler(event: dict, context: Any = None) -> dict:
+            return handler(event, context)
+
+        return app
+    except ImportError:
+        logger.debug("bedrock-agentcore SDK not available; skipping app registration.")
+        return None
+
+
+app = _register_agentcore_app()
+
+
+def main() -> None:
+    """Run the agent: cloud path via AgentCore app, local fallback otherwise."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    )
+    if app is not None:
+        app.run()
+    else:
+        result = handler({"prompt": "Hello, what can you help me with?"})
+        logger.info("Local test response: %s", result.get("response", ""))
+
+
+if __name__ == "__main__":
+    main()

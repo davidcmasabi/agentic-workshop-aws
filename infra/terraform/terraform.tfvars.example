@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------------------
+# terraform.tfvars.example
+# Copy to terraform.tfvars and fill in your values.
+# Never commit terraform.tfvars — it is gitignored.
+# ---------------------------------------------------------------------------
+
+# REQUIRED — your workshop username (lowercase letters, digits, hyphens, 1-20 chars)
+user_name = "your-name"
+
+# OPTIONAL — defaults shown below
+
+# AWS region. Must have Bedrock AgentCore + your chosen model available.
+aws_region = "us-east-1"
+
+# Route53 Hosted Zone ID — leave empty to skip DNS (workshop works without it).
+hosted_zone_id = ""
+
+# Bedrock model for the runtime container. Matches config.yaml model IDs.
+model_id = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+# Docker image tag to deploy. PLACEHOLDER means "not built yet" — Runtime is skipped.
+# Set to your git SHA after running scripts/deploy.sh:
+#   image_tag = "abc1234"
+image_tag = "PLACEHOLDER"
+
+# Set to true AFTER the image is pushed to ECR.
+create_runtime = false
+
+# Memory event expiry in days (7-365).
+event_expiry_days = 30
+
+# CloudWatch log retention in days.
+log_retention_days = 14
+
+# Deployment environment tag.
+environment = "workshop"
+
+# Owner tag for cost allocation.
+owner = "opsfleet"

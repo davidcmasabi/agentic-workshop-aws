@@ -9,7 +9,7 @@ dependencies = [
     "langchain-aws==1.4.3",
     "langgraph==1.1.5",
     "langgraph-checkpoint-aws==1.0.7",
-    "langchain-mcp-adapters==0.1.10",
+    "langchain-mcp-adapters==0.1.14",
     "bedrock-agentcore==1.5.1",
     "boto3==1.42.63",
     "pydantic==2.11.10",

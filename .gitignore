@@ -1,0 +1,74 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.Python
+*.so
+
+# ---- uv / virtualenv ----
+.venv/
+venv/
+env/
+.uv/
+uv.lock.bak
+
+# ---- Environment & secrets ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials.json
+
+# ---- Testing & coverage ----
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Terraform ----
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.lock.hcl
+
+# ---- Streamlit ----
+.streamlit/secrets.toml
+
+# ---- AgentCore / build artifacts ----
+.bedrock_agentcore.yaml
+Dockerfile.bak
+*.zip
+
+# ---- Eval outputs ----
+evals/reports/*
+!evals/reports/.gitkeep
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- Claude local overrides ----
+.claude/settings.local.json

@@ -38,18 +38,20 @@ def _build_middleware(
 
 
 def _build_checkpointer(env_config: AgentConfig, region: str) -> Any:
-    """Build AgentCore memory checkpointer or fallback MemorySaver.
+    """Build the AgentCore Memory checkpointer.
 
-    Checks AGENTCORE_MEMORY_ID — NOT AWS_CONTAINER_CREDENTIALS_RELATIVE_URI.
-    The container credential env var is set in ALL containers regardless of
-    whether memory is provisioned.
+    AgentCore short-term Memory is the only checkpointer — there is no
+    MemorySaver fallback. AGENTCORE_MEMORY_ID must be set.
 
     Args:
         env_config: Settings containing agentcore_memory_id.
         region: AWS region.
 
     Returns:
-        A LangGraph checkpointer instance.
+        An AgentCoreMemorySaver instance.
+
+    Raises:
+        MemoryNotConfiguredError: If AGENTCORE_MEMORY_ID is not set.
     """
     from workshop_agent.memory.agentcore_memory import build_checkpointer
 

@@ -1,11 +1,9 @@
 """AgentCore Memory checkpointer — used everywhere (local + deployed).
 
-NO MemorySaver in production. Sessions persist across local restarts, container
-restarts, and multi-process deployments when AGENTCORE_MEMORY_ID is set.
-
-The check is on AGENTCORE_MEMORY_ID specifically — NOT on
-AWS_CONTAINER_CREDENTIALS_RELATIVE_URI which is present in ALL containers,
-even those without memory provisioned.
+There is NO MemorySaver fallback. AgentCore short-term Memory is the only
+checkpointer, so sessions persist across local restarts, container restarts,
+and multi-process deployments — and can always be resumed from the UI.
+AGENTCORE_MEMORY_ID is therefore required to run the agent.
 
 Memory name constraint: [a-zA-Z][a-zA-Z0-9_]{0,47} — no hyphens.
 """
@@ -18,19 +16,31 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+class MemoryNotConfiguredError(RuntimeError):
+    """Raised when AGENTCORE_MEMORY_ID is required but not set."""
+
+
 def build_checkpointer(memory_id: str, region: str = "us-east-1") -> Any:
-    """Build an AgentCoreMemorySaver if memory_id is set, else MemorySaver.
+    """Build the AgentCore Memory checkpointer.
 
     Args:
         memory_id: AgentCore memory resource ID (from AGENTCORE_MEMORY_ID env var).
         region: AWS region for the memory service.
 
     Returns:
-        AgentCoreMemorySaver in production, MemorySaver for local dev.
+        An AgentCoreMemorySaver bound to the memory resource.
+
+    Raises:
+        MemoryNotConfiguredError: If memory_id is empty.
     """
-    if memory_id:
-        return _build_agentcore_saver(memory_id, region)
-    return _build_local_saver()
+    if not memory_id:
+        raise MemoryNotConfiguredError(
+            "AGENTCORE_MEMORY_ID is not set. Run `terraform apply` to provision "
+            "AgentCore Memory, then copy the `agentcore_memory_id` output into "
+            "your .env file. Sessions live in AgentCore Memory so they resume "
+            "in the UI even after a restart."
+        )
+    return _build_agentcore_saver(memory_id, region)
 
 
 def _build_agentcore_saver(memory_id: str, region: str) -> Any:
@@ -47,22 +57,6 @@ def _build_agentcore_saver(memory_id: str, region: str) -> Any:
 
     logger.info("Using AgentCoreMemorySaver: memory_id=%s region=%s", memory_id, region)
     return AgentCoreMemorySaver(memory_id=memory_id, region_name=region)
-
-
-def _build_local_saver() -> Any:
-    """Build and return MemorySaver for local development.
-
-    Returns:
-        MemorySaver instance.
-    """
-    from langgraph.checkpoint.memory import MemorySaver
-
-    logger.warning(
-        "AGENTCORE_MEMORY_ID is not set — using in-process MemorySaver. "
-        "Sessions will NOT persist across restarts. "
-        "Set AGENTCORE_MEMORY_ID after running terraform apply."
-    )
-    return MemorySaver()
 
 
 def list_sessions(memory_id: str, region: str = "us-east-1") -> list[dict]:

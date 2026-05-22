@@ -30,8 +30,8 @@ agent_sonnet = WorkshopAgent.from_env(model_override="sonnet-4.6")
 ```
 
 **Notes**
-- AgentCore Memory is used everywhere — locally (MemorySaver fallback when `AGENTCORE_MEMORY_ID` is not set) and in deployment (AgentCoreMemorySaver when `AGENTCORE_MEMORY_ID` is set).
-- All AWS calls are deferred until the first invocation. Importing and constructing the agent is safe without AWS credentials.
+- AgentCore short-term Memory is the only checkpointer — used everywhere, local and deployed. There is NO `MemorySaver` fallback, so sessions always persist and resume in the UI. `AGENTCORE_MEMORY_ID` must be set; if it is empty, `from_env()` raises `MemoryNotConfiguredError` with instructions to run `terraform apply`.
+- Live AWS calls are deferred until the first invocation — importing and constructing the agent does not call AWS, it only requires `AGENTCORE_MEMORY_ID` to be present.
 
 ---
 
@@ -210,7 +210,7 @@ for skill in info["skills"]:
 | `WORKSHOP_USER` | Yes | Loads `configs/users/<user>.yaml`. |
 | `AWS_REGION` | No | AWS region. Default: `us-east-1`. |
 | `AWS_PROFILE` | No | Local SSO profile (ignored in containers). |
-| `AGENTCORE_MEMORY_ID` | Recommended | AgentCore Memory resource ID. Uses in-process MemorySaver if unset. |
+| `AGENTCORE_MEMORY_ID` | Yes | AgentCore Memory resource ID. Required — no fallback. From `terraform output`. |
 | `BEDROCK_GUARDRAIL_ID` | No | Enables Bedrock Guardrails middleware. |
 | `BEDROCK_GUARDRAIL_VERSION` | No | Guardrail version. Default: `DRAFT`. |
 | `AGENTCORE_RUNTIME_ARN` | No | AgentCore Runtime ARN (deployment only). |

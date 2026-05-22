@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import pytest
 
 from workshop_agent.memory.agentcore_memory import (
+    MemoryNotConfiguredError,
     build_checkpointer,
     get_session_history,
     list_sessions,
@@ -18,11 +19,9 @@ from workshop_agent.memory.agentcore_memory import (
 
 
 class TestBuildCheckpointer:
-    def test_no_memory_id_returns_memory_saver(self) -> None:
-        checkpointer = build_checkpointer(memory_id="", region="us-east-1")
-        from langgraph.checkpoint.memory import MemorySaver
-
-        assert isinstance(checkpointer, MemorySaver)
+    def test_no_memory_id_raises(self) -> None:
+        with pytest.raises(MemoryNotConfiguredError):
+            build_checkpointer(memory_id="", region="us-east-1")
 
     def test_with_memory_id_builds_agentcore_saver(self) -> None:
         mock_saver = MagicMock()
@@ -36,12 +35,9 @@ class TestBuildCheckpointer:
             )
             assert result is mock_saver
 
-    def test_empty_memory_id_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
-        import logging
-
-        with caplog.at_level(logging.WARNING):
+    def test_no_memory_id_error_is_actionable(self) -> None:
+        with pytest.raises(MemoryNotConfiguredError, match="AGENTCORE_MEMORY_ID"):
             build_checkpointer(memory_id="", region="us-east-1")
-        assert "AGENTCORE_MEMORY_ID" in caplog.text or "MemorySaver" in caplog.text
 
 
 class TestListSessions:

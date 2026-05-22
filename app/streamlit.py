@@ -1,0 +1,651 @@
+"""app/streamlit.py — Workshop Agent Streamlit UI.
+
+Provides a chat interface with:
+- Sidebar: session management, model picker, registry viewer
+- Chat panel: streaming responses with tool call / tool result visibility
+- HITL inline approval when the agent pauses for human review
+- Evaluation tab: run LLM-as-judge evaluation and view results
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import uuid
+from pathlib import Path
+
+import streamlit as st
+
+# ---------------------------------------------------------------------------
+# Path setup — make src/ importable
+# ---------------------------------------------------------------------------
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT / "src"))
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.WARNING)
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+_MODEL_OPTIONS = ["haiku", "nova-lite", "sonnet-4.6"]
+_MODEL_LABELS = {
+    "haiku": "Claude Haiku (fast, cheap)",
+    "nova-lite": "Amazon Nova Lite (fast, balanced)",
+    "sonnet-4.6": "Claude Sonnet 4.6 (most capable)",
+}
+
+
+# ---------------------------------------------------------------------------
+# Environment check
+# ---------------------------------------------------------------------------
+
+
+def _check_env_ready() -> tuple[bool, str]:
+    """Check whether the minimum AWS environment variables are set.
+
+    Returns:
+        Tuple of (ready: bool, message: str).
+    """
+    workshop_user = os.environ.get("WORKSHOP_USER", "")
+    if not workshop_user:
+        return False, (
+            "WORKSHOP_USER is not set. "
+            "Please copy `.env.example` to `.env`, set `WORKSHOP_USER=<your-name>`, "
+            "and restart the app. See the README for full setup instructions."
+        )
+    return True, ""
+
+
+# ---------------------------------------------------------------------------
+# Agent caching
+# ---------------------------------------------------------------------------
+
+
+@st.cache_resource(show_spinner="Loading agent...")
+def _get_agent(model_override: str | None) -> object:
+    """Build and cache a WorkshopAgent instance for the given model.
+
+    Args:
+        model_override: Model alias override, or None to use config default.
+
+    Returns:
+        WorkshopAgent instance.
+    """
+    from workshop_agent import WorkshopAgent
+
+    return WorkshopAgent.from_env(model_override=model_override or None)
+
+
+# ---------------------------------------------------------------------------
+# Session state initialisation
+# ---------------------------------------------------------------------------
+
+
+def _init_session_state() -> None:
+    """Initialise all required Streamlit session_state keys if absent."""
+    defaults: dict = {
+        "thread_id": f"session-{uuid.uuid4().hex[:8]}",
+        "messages": [],
+        "selected_model": "haiku",
+        "pending_hitl": None,
+        "eval_summary": None,
+        "eval_running": False,
+        "active_tab": "Chat",
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+# ---------------------------------------------------------------------------
+# Sidebar — session management
+# ---------------------------------------------------------------------------
+
+
+def _render_session_panel(agent: object) -> None:
+    """Render the session management section in the sidebar.
+
+    Args:
+        agent: WorkshopAgent instance (used to list and load sessions).
+    """
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+
+    st.sidebar.markdown("### Your Conversations")
+
+    if st.sidebar.button("Start a new conversation", use_container_width=True):
+        st.session_state.thread_id = f"session-{uuid.uuid4().hex[:8]}"
+        st.session_state.messages = []
+        st.session_state.pending_hitl = None
+        st.rerun()
+
+    st.sidebar.caption(f"Current: `{st.session_state.thread_id}`")
+
+    with st.sidebar.expander("Resume a previous conversation", expanded=False):
+        _render_session_list(agent)
+
+
+def _render_session_list(agent: object) -> None:
+    """Render the list of existing sessions and allow switching.
+
+    Args:
+        agent: WorkshopAgent instance.
+    """
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+
+    try:
+        sessions = agent.list_sessions()
+    except Exception as exc:
+        st.warning(f"Could not load sessions: {exc}")
+        return
+
+    if not sessions:
+        st.info(
+            "No saved conversations found. "
+            "Conversations are saved when AgentCore Memory is configured."
+        )
+        return
+
+    for session in sessions:
+        session_id = session.get("session_id") or session.get("id") or str(session)
+        label = session_id[:30] + ("..." if len(session_id) > 30 else "")
+        if st.button(label, key=f"session_{session_id}", use_container_width=True):
+            _switch_session(agent, session_id)
+
+
+def _switch_session(agent: object, session_id: str) -> None:
+    """Switch to an existing session and load its message history.
+
+    Args:
+        agent: WorkshopAgent instance.
+        session_id: The session ID to switch to.
+    """
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+
+    st.session_state.thread_id = session_id
+    st.session_state.pending_hitl = None
+    try:
+        history = agent.get_history(session_id)
+        st.session_state.messages = _history_to_messages(history)
+    except Exception as exc:
+        st.warning(f"Could not load conversation history: {exc}")
+        st.session_state.messages = []
+    st.rerun()
+
+
+def _history_to_messages(history: list[dict]) -> list[dict]:
+    """Convert AgentCore history events to chat message dicts.
+
+    Args:
+        history: List of event dicts from agent.get_history().
+
+    Returns:
+        List of {'role': str, 'content': str} dicts.
+    """
+    messages = []
+    for event in history:
+        role = event.get("role") or event.get("type", "")
+        content = event.get("content", str(event))
+        if role in ("human", "user"):
+            messages.append({"role": "user", "content": str(content)})
+        elif role in ("ai", "assistant"):
+            messages.append({"role": "assistant", "content": str(content)})
+    return messages
+
+
+# ---------------------------------------------------------------------------
+# Sidebar — model picker
+# ---------------------------------------------------------------------------
+
+
+def _render_model_picker() -> str:
+    """Render the model picker widget in the sidebar.
+
+    Returns:
+        Selected model alias string.
+    """
+    st.sidebar.markdown("### Model")
+    selected = st.sidebar.radio(
+        "Choose the AI model:",
+        options=_MODEL_OPTIONS,
+        format_func=lambda k: _MODEL_LABELS.get(k, k),
+        index=_MODEL_OPTIONS.index(st.session_state.selected_model),
+        key="model_radio",
+    )
+    if selected != st.session_state.selected_model:
+        st.session_state.selected_model = selected
+        st.cache_resource.clear()
+        st.rerun()
+    return selected
+
+
+# ---------------------------------------------------------------------------
+# Sidebar — registry
+# ---------------------------------------------------------------------------
+
+
+def _render_registry(agent: object) -> None:
+    """Render the registry view (tools, MCPs, skills) in the sidebar.
+
+    Args:
+        agent: WorkshopAgent instance.
+    """
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+
+    with st.sidebar.expander("What this agent can do", expanded=False):
+        try:
+            registry = agent.registry()
+        except Exception as exc:
+            st.warning(f"Registry unavailable: {exc}")
+            return
+
+        tools = registry.get("tools", [])
+        mcps = registry.get("mcps", [])
+        skills = registry.get("skills", [])
+
+        st.markdown("**Built-in tools:**")
+        if tools:
+            for t in tools:
+                st.markdown(f"- `{t}`")
+        else:
+            st.caption("No tools loaded.")
+
+        st.markdown("**Connected services (MCP):**")
+        if mcps:
+            for m in mcps:
+                st.markdown(f"- {m}")
+        else:
+            st.caption("No external services connected.")
+
+        st.markdown("**Skills:**")
+        if skills:
+            for s in skills:
+                name = s.get("name", "?")
+                desc = s.get("description", "")
+                st.markdown(f"- **{name}**: {desc}")
+        else:
+            st.caption("No skills loaded.")
+
+
+# ---------------------------------------------------------------------------
+# Chat rendering
+# ---------------------------------------------------------------------------
+
+
+def _render_chat_history() -> None:
+    """Render the conversation history from session state."""
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+
+def _render_hitl_widget(agent: object) -> None:
+    """Render the HITL approval widget if a pending approval exists.
+
+    Args:
+        agent: WorkshopAgent instance.
+    """
+    hitl = st.session_state.pending_hitl
+    if hitl is None:
+        return
+
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+
+    tool_name = hitl.get("tool_name", "unknown")
+    tool_args = hitl.get("tool_args", {})
+    thread_id = hitl.get("thread_id", st.session_state.thread_id)
+
+    with st.container():
+        st.warning("The agent wants to run a potentially important action and needs your OK.")
+        st.markdown(f"**Action requested:** `{tool_name}`")
+        if tool_args:
+            st.json(tool_args)
+
+        col_approve, col_reject = st.columns(2)
+        with col_approve:
+            if st.button("Approve — go ahead", type="primary", use_container_width=True):
+                _handle_hitl_decision(agent, thread_id, "approve")
+        with col_reject:
+            if st.button("Reject — cancel this action", type="secondary", use_container_width=True):
+                _handle_hitl_decision(agent, thread_id, "reject")
+
+
+def _handle_hitl_decision(agent: object, thread_id: str, decision: str) -> None:
+    """Process an approve or reject HITL decision and update chat.
+
+    Args:
+        agent: WorkshopAgent instance.
+        thread_id: Thread ID that was interrupted.
+        decision: 'approve' or 'reject'.
+    """
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+    st.session_state.pending_hitl = None
+
+    try:
+        answer = agent.resume_after_hitl(thread_id, decision=decision)
+        st.session_state.messages.append({"role": "assistant", "content": answer})
+    except Exception as exc:
+        error_msg = f"Could not resume the conversation: {exc}"
+        st.session_state.messages.append({"role": "assistant", "content": error_msg})
+
+    st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Streaming response handler
+# ---------------------------------------------------------------------------
+
+
+def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
+    """Stream the agent response into the chat UI, handling all event types.
+
+    Args:
+        agent: WorkshopAgent instance.
+        user_input: The user's message text.
+        thread_id: Session thread ID.
+    """
+    from workshop_agent import WorkshopAgent
+
+    assert isinstance(agent, WorkshopAgent)
+
+    token_container = st.empty()
+    full_response = ""
+    tool_status: list[str] = []
+
+    try:
+        for event in agent.stream(user_input, thread_id=thread_id):
+            event_type = event.get("type", "")
+
+            if event_type == "token":
+                full_response += event.get("content", "")
+                token_container.markdown(full_response + "...")
+
+            elif event_type == "tool_call":
+                tool_name = event.get("tool_name", "?")
+                tool_status.append(f"Using tool: **{tool_name}**")
+                token_container.markdown(
+                    full_response + "\n\n" + "\n".join(f"_{s}_" for s in tool_status)
+                )
+
+            elif event_type == "tool_result":
+                tool_name = event.get("tool_name", "?")
+                tool_status.append(f"Got result from: **{tool_name}**")
+                token_container.markdown(
+                    full_response + "\n\n" + "\n".join(f"_{s}_" for s in tool_status)
+                )
+
+            elif event_type == "hitl_approval":
+                st.session_state.pending_hitl = event
+                token_container.markdown(full_response or "_Waiting for your approval..._")
+                break
+
+            elif event_type == "final_answer":
+                full_response = event.get("content", full_response)
+
+            elif event_type == "error":
+                error_msg = event.get("message", "An unknown error occurred.")
+                token_container.error(f"Something went wrong: {error_msg}")
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": f"Error: {error_msg}"}
+                )
+                return
+
+    except Exception as exc:
+        token_container.error(f"Connection error: {exc}")
+        st.session_state.messages.append(
+            {"role": "assistant", "content": f"I encountered an error: {exc}"}
+        )
+        return
+
+    final = full_response.strip() or "I processed your request but have no text to show."
+    token_container.markdown(final)
+    st.session_state.messages.append({"role": "assistant", "content": final})
+
+
+# ---------------------------------------------------------------------------
+# Chat tab
+# ---------------------------------------------------------------------------
+
+
+def _render_chat_tab(agent: object) -> None:
+    """Render the main chat interface tab.
+
+    Args:
+        agent: WorkshopAgent instance.
+    """
+    _render_chat_history()
+    _render_hitl_widget(agent)
+
+    user_input = st.chat_input("Type your message here...")
+    if user_input and not st.session_state.pending_hitl:
+        st.session_state.messages.append({"role": "user", "content": user_input})
+        with st.chat_message("user"):
+            st.markdown(user_input)
+        with st.chat_message("assistant"):
+            _stream_response(agent, user_input, st.session_state.thread_id)
+
+
+# ---------------------------------------------------------------------------
+# Evaluation tab
+# ---------------------------------------------------------------------------
+
+
+def _render_score_badge(score: float, threshold: float) -> str:
+    """Return a pass/fail badge string based on score vs threshold.
+
+    Args:
+        score: The criterion or overall average score.
+        threshold: The pass threshold.
+
+    Returns:
+        Formatted string with emoji badge.
+    """
+    return "Pass" if score >= threshold else "Fail"
+
+
+def _render_criterion_scores(summary: dict) -> None:
+    """Render per-criterion score cards in the evaluation results.
+
+    Args:
+        summary: Summary dict from run_evaluation().
+    """
+    criterion_avgs = summary.get("criterion_averages", {})
+    threshold = summary.get("pass_threshold", 3.5)
+    if not criterion_avgs:
+        return
+
+    st.markdown("#### Scores by Area")
+    cols = st.columns(len(criterion_avgs))
+    for col, (name, avg) in zip(cols, criterion_avgs.items(), strict=False):
+        with col:
+            badge = _render_score_badge(avg, threshold)
+            col.metric(
+                label=name.replace("_", " ").title(),
+                value=f"{avg:.1f} / 5",
+                delta=badge,
+            )
+
+
+def _render_eval_summary(summary: dict) -> None:
+    """Render the top-level evaluation result summary card.
+
+    Args:
+        summary: Summary dict from run_evaluation().
+    """
+    passed = summary.get("passed", False)
+    overall = summary.get("overall_average", 0.0)
+    threshold = summary.get("pass_threshold", 3.5)
+    total = summary.get("total_cases", 0)
+    elapsed = summary.get("elapsed_seconds", 0.0)
+
+    if passed:
+        st.success(
+            f"The agent passed the evaluation with an average score of "
+            f"**{overall:.1f} out of 5** (minimum needed: {threshold})."
+        )
+    else:
+        st.error(
+            f"The agent did not pass the evaluation. Average score: "
+            f"**{overall:.1f} out of 5** (minimum needed: {threshold})."
+        )
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Overall Score", f"{overall:.1f} / 5")
+    col2.metric("Questions Tested", total)
+    col3.metric("Time Taken", f"{elapsed:.0f}s")
+
+    _render_criterion_scores(summary)
+
+    md_path = summary.get("markdown_report_path", "")
+    json_path = summary.get("json_report_path", "")
+    if md_path and Path(md_path).exists():
+        st.markdown("#### Full Report")
+        with st.expander("View detailed results", expanded=False):
+            st.markdown(Path(md_path).read_text(encoding="utf-8"))
+
+    if json_path:
+        st.caption("Reports saved to: `evals/reports/`")
+
+
+def _run_evaluation_and_store() -> None:
+    """Run the evaluation and store the result in session state."""
+    sys.path.insert(0, str(_REPO_ROOT))
+    from evals.run_eval import run_evaluation
+
+    try:
+        summary = run_evaluation()
+        st.session_state.eval_summary = summary
+    except Exception as exc:
+        st.session_state.eval_summary = {"error": str(exc)}
+    finally:
+        st.session_state.eval_running = False
+
+
+def _render_eval_tab() -> None:
+    """Render the evaluation tab with run button and results display."""
+    st.markdown("## Check How Well the Agent Is Doing")
+    st.markdown(
+        "This evaluation tests the agent on a set of sample questions and "
+        "grades its answers automatically. You can use it to see if the agent "
+        "is behaving as expected. Edit `configs/eval/judge.yaml` to change the "
+        "questions or scoring rules."
+    )
+
+    col_run, col_clear = st.columns([2, 1])
+    with col_run:
+        run_clicked = st.button(
+            "Run evaluation",
+            type="primary",
+            disabled=st.session_state.eval_running,
+            use_container_width=True,
+        )
+    with col_clear:
+        if st.button("Clear results", use_container_width=True):
+            st.session_state.eval_summary = None
+            st.rerun()
+
+    if run_clicked:
+        st.session_state.eval_running = True
+        st.session_state.eval_summary = None
+        with st.spinner(
+            "Running evaluation — this may take a minute or two while the agent "
+            "answers each question and the grader scores each response..."
+        ):
+            _run_evaluation_and_store()
+        st.rerun()
+
+    summary = st.session_state.eval_summary
+    if summary is None:
+        st.info(
+            "No results yet. Click 'Run evaluation' to test the agent and see its scores."
+        )
+        return
+
+    if "error" in summary:
+        st.error(
+            f"The evaluation could not complete: {summary['error']}. "
+            "Make sure your AWS credentials are configured and try again."
+        )
+        return
+
+    _render_eval_summary(summary)
+
+
+# ---------------------------------------------------------------------------
+# Main app
+# ---------------------------------------------------------------------------
+
+
+def _render_sidebar(agent: object) -> None:
+    """Render the complete sidebar with all sections.
+
+    Args:
+        agent: WorkshopAgent instance.
+    """
+    st.sidebar.title("Workshop Agent")
+    st.sidebar.markdown("---")
+    _render_model_picker()
+    st.sidebar.markdown("---")
+    _render_session_panel(agent)
+    st.sidebar.markdown("---")
+    _render_registry(agent)
+
+
+def main() -> None:
+    """Streamlit application entry point."""
+    st.set_page_config(
+        page_title="Workshop Agent",
+        page_icon="robot",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+
+    _init_session_state()
+
+    env_ready, env_message = _check_env_ready()
+    if not env_ready:
+        st.error(env_message)
+        st.info(
+            "Once you have set up your `.env` file and restarted the app, "
+            "this message will go away."
+        )
+        st.stop()
+
+    try:
+        agent = _get_agent(st.session_state.selected_model)
+    except Exception as exc:
+        st.error(
+            f"Could not start the agent: {exc}. "
+            "Check that your `.env` has the correct values and that your AWS "
+            "credentials allow access to Amazon Bedrock."
+        )
+        st.stop()
+        return
+
+    _render_sidebar(agent)
+
+    chat_tab, eval_tab = st.tabs(["Chat", "Evaluate the Agent"])
+
+    with chat_tab:
+        _render_chat_tab(agent)
+
+    with eval_tab:
+        _render_eval_tab()
+
+
+if __name__ == "__main__":
+    main()

@@ -33,6 +33,8 @@ _TEST_MODULES = [
     "tests/capabilities/test_code_interpreter.py",
     "tests/observability/test_tracing.py",
     "tests/facade/test_facade.py",
+    "tests/evals/test_judge.py",
+    "tests/evals/test_run_eval.py",
 ]
 
 

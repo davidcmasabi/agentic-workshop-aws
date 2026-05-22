@@ -186,8 +186,14 @@ Build the container, push it, and create the Runtime:
 ```bash
 scripts/deploy.sh                                         # builds + pushes image
 terraform -chdir=infra/terraform apply \
-  -var user_name=your-name -var image_tag=$(git rev-parse --short HEAD)
+  -var user_name=your-name \
+  -var create_runtime=true \
+  -var image_tag=$(git rev-parse --short HEAD)
 ```
+
+`create_runtime` defaults to `false` so the first apply (Step 1) safely skips the Runtime
+when no image exists yet. Pass `-var create_runtime=true` together with a real `-var image_tag=<tag>`
+on this second apply to actually create the AgentCore Runtime.
 
 **Test in the AgentCore playground:**
 AWS Console → **Bedrock AgentCore → Runtimes** → select `awsworkshop_<you>` →

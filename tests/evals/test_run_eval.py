@@ -263,9 +263,12 @@ class TestRunEvaluation:
         mock_judge_result.scores = [mock_score]
         mock_judge_result.overall_score = 4.0
 
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = "mock agent answer"
+
         with (
             patch("evals.run_eval.load_judge_config", return_value=judge_cfg),
-            patch("evals.run_eval._run_agent_on_case", return_value="mock agent answer"),
+            patch("evals.run_eval._build_agent", return_value=mock_agent),
             patch("evals.run_eval.judge_case", return_value=mock_judge_result),
             patch("evals.run_eval._REPO_ROOT", tmp_path),
         ):
@@ -297,9 +300,12 @@ class TestRunEvaluation:
         mock_judge_result.scores = [mock_score]
         mock_judge_result.overall_score = 5.0
 
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = "good answer"
+
         with (
             patch("evals.run_eval.load_judge_config", return_value=judge_cfg),
-            patch("evals.run_eval._run_agent_on_case", return_value="good answer"),
+            patch("evals.run_eval._build_agent", return_value=mock_agent),
             patch("evals.run_eval.judge_case", return_value=mock_judge_result),
             patch("evals.run_eval._REPO_ROOT", tmp_path),
         ):
@@ -331,9 +337,12 @@ class TestRunEvaluation:
         mock_judge_result.scores = [mock_score]
         mock_judge_result.overall_score = 4.0
 
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = "accurate answer"
+
         with (
             patch("evals.run_eval.load_judge_config", return_value=judge_cfg),
-            patch("evals.run_eval._run_agent_on_case", return_value="accurate answer"),
+            patch("evals.run_eval._build_agent", return_value=mock_agent),
             patch("evals.run_eval.judge_case", return_value=mock_judge_result),
             patch("evals.run_eval._REPO_ROOT", tmp_path),
         ):

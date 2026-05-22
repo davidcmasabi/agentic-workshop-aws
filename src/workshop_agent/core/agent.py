@@ -13,30 +13,6 @@ from workshop_agent.core.prompts import SYSTEM_PROMPT
 logger = logging.getLogger(__name__)
 
 
-def _build_middleware(
-    env_config: AgentConfig,
-    user_config: UserConfig,
-    harness_config: HarnessConfig,
-) -> list[Any]:
-    """Assemble the ordered middleware stack.
-
-    Order:
-      input guardrail -> prompt caching -> model fallback ->
-      token tracking -> HITL -> output guardrail
-
-    Args:
-        env_config: Environment-level settings.
-        user_config: Per-user settings (HITL list, guardrail flag).
-        harness_config: Harness defaults.
-
-    Returns:
-        Ordered list of middleware instances.
-    """
-    from workshop_agent.middleware.stack import build_middleware_stack
-
-    return build_middleware_stack(env_config, user_config, harness_config)
-
-
 def _build_checkpointer(env_config: AgentConfig, region: str) -> Any:
     """Build the AgentCore Memory checkpointer.
 

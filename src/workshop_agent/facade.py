@@ -1,11 +1,22 @@
 """WorkshopAgent public façade — the API the UI and eval agents build against.
 
 All public methods are documented in claude_docs/architecture/harness_api.md.
+
+Interrupt mechanism (installed langgraph):
+    When interrupt() is called inside a node, GraphInterrupt is raised but
+    suppressed internally by the Pregel loop. The astream/astream_events
+    generator finishes NORMALLY (on_chain_end fires, not on_chain_error).
+    Pending interrupts are accessible via get_state(config).interrupts —
+    a tuple[Interrupt, ...] where each Interrupt.value is the dict passed to
+    interrupt() in the HITL middleware: {"tool": <name>, "args": <dict>}.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import queue
+import threading
 from collections.abc import Generator
 from typing import Any
 
@@ -119,7 +130,13 @@ class WorkshopAgent:
         message: str,
         thread_id: str = "default",
     ) -> Generator[dict, None, None]:
-        """Stream typed events for a user message.
+        """Stream typed events for a user message as a true incremental generator.
+
+        Events are yielded live via a thread+queue bridge so token events
+        reach the caller immediately rather than after full collection.
+        After the astream_events generator finishes, get_state() is called to
+        detect pending HITL interrupts — the correct mechanism for interrupt()
+        in the installed langgraph version.
 
         Yields dicts with a 'type' key. Event types:
           - token          — assistant token chunk
@@ -129,13 +146,6 @@ class WorkshopAgent:
           - final_answer   — complete response text
           - error          — an error occurred
 
-        For HITL approval: when a hitl_approval event arrives, resume with:
-            from langgraph.types import Command
-            agent.invoke(
-                Command(resume={"decisions": [{"type": "approve"}]}),
-                config={"configurable": {"thread_id": thread_id}},
-            )
-
         Args:
             message: User message.
             thread_id: Session identifier.
@@ -143,56 +153,54 @@ class WorkshopAgent:
         Yields:
             Event dicts with 'type' and event-specific fields.
         """
-        import asyncio
-
         actor_id = sanitize_id(self._user.user_name)
         recursion_limit = self._harness.agent.recursion_limit
         clean_thread_id = sanitize_id(thread_id)
 
-        config = {
-            "configurable": {
-                "thread_id": clean_thread_id,
-                "actor_id": actor_id,
-            },
-            "metadata": {"actor_id": actor_id, "thread_id": clean_thread_id},
-            "recursion_limit": recursion_limit,
-        }
+        config = _build_config(clean_thread_id, actor_id, recursion_limit)
+        event_queue: queue.Queue[dict | None] = queue.Queue()
+        token_parts: list[str] = []
 
-        try:
-            loop = asyncio.get_event_loop()
-        except RuntimeError:
+        def _producer() -> None:
             loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(
+                    _drain_astream_events(
+                        self._agent, message, config, clean_thread_id,
+                        event_queue, token_parts,
+                    )
+                )
+                hitl = _detect_pending_interrupt(self._agent, config, clean_thread_id)
+                if hitl:
+                    event_queue.put(hitl)
+            except Exception as exc:
+                logger.error("stream producer error: %s", exc)
+                event_queue.put({"type": "error", "message": str(exc)})
+            finally:
+                loop.close()
+                event_queue.put(None)
 
-        async_gen = self._agent.astream_events(
-            {"messages": [{"role": "user", "content": message}]},
-            config=config,
-            version="v2",
-        )
+        thread = threading.Thread(target=_producer, daemon=True)
+        thread.start()
 
-        async def _collect() -> list[dict]:
-            events = []
-            async for event in async_gen:
-                processed = _process_event(event, clean_thread_id)
-                if processed:
-                    events.append(processed)
-                    if processed.get("type") == "token":
-                        final_content_holder.append(processed["content"])
-            return events
-
-        final_content_holder: list[str] = []
-
+        final_answer_sent = False
         try:
-            events = loop.run_until_complete(_collect())
-            yield from events
-            if final_content_holder:
-                yield {
-                    "type": "final_answer",
-                    "content": "".join(final_content_holder),
-                }
+            while True:
+                item = event_queue.get()
+                if item is None:
+                    break
+                yield item
+                if item.get("type") == "hitl_approval":
+                    final_answer_sent = True
+                    break
         except Exception as exc:
-            logger.error("stream error: %s", exc)
+            logger.error("stream consumer error: %s", exc)
             yield {"type": "error", "message": str(exc)}
+        finally:
+            thread.join(timeout=30)
+
+        if not final_answer_sent and token_parts:
+            yield {"type": "final_answer", "content": "".join(token_parts)}
 
     def resume_after_hitl(
         self,
@@ -226,7 +234,7 @@ class WorkshopAgent:
                     "thread_id": clean_thread_id,
                     "actor_id": actor_id,
                 },
-                "metadata": {"actor_id": actor_id},
+                "metadata": {"actor_id": actor_id, "thread_id": clean_thread_id},
                 "recursion_limit": self._harness.agent.recursion_limit,
             },
         )
@@ -275,6 +283,106 @@ class WorkshopAgent:
             self._user, self._harness, self._env
         )
         return info.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _build_config(
+    thread_id: str,
+    actor_id: str,
+    recursion_limit: int,
+) -> dict:
+    """Build a LangGraph run config dict.
+
+    Args:
+        thread_id: Sanitized thread identifier.
+        actor_id: Sanitized actor identifier.
+        recursion_limit: Max recursion steps.
+
+    Returns:
+        Config dict with configurable, metadata, and recursion_limit keys.
+    """
+    return {
+        "configurable": {
+            "thread_id": thread_id,
+            "actor_id": actor_id,
+        },
+        "metadata": {"actor_id": actor_id, "thread_id": thread_id},
+        "recursion_limit": recursion_limit,
+    }
+
+
+async def _drain_astream_events(
+    agent: Any,
+    message: str,
+    config: dict,
+    thread_id: str,
+    event_queue: queue.Queue[dict | None],
+    token_parts: list[str],
+) -> None:
+    """Consume astream_events and put processed events onto the queue.
+
+    Args:
+        agent: Compiled LangGraph agent.
+        message: User message string.
+        config: LangGraph run config.
+        thread_id: Current thread ID for HITL events.
+        event_queue: Queue to push typed event dicts onto.
+        token_parts: Mutable list accumulating token content strings.
+    """
+    async for raw_event in agent.astream_events(
+        {"messages": [{"role": "user", "content": message}]},
+        config=config,
+        version="v2",
+    ):
+        processed = _process_event(raw_event, thread_id)
+        if processed:
+            if processed["type"] == "token":
+                token_parts.append(processed["content"])
+            event_queue.put(processed)
+
+
+def _detect_pending_interrupt(
+    agent: Any,
+    config: dict,
+    thread_id: str,
+) -> dict | None:
+    """Check the checkpointed state for pending HITL interrupts after streaming.
+
+    LangGraph's interrupt() suppresses GraphInterrupt internally — the stream
+    ends normally. Pending interrupts are exposed via get_state().interrupts.
+
+    Args:
+        agent: Compiled LangGraph agent with a checkpointer.
+        config: LangGraph run config (must include thread_id in configurable).
+        thread_id: Current thread ID to embed in the returned event.
+
+    Returns:
+        hitl_approval event dict if a pending interrupt exists, else None.
+    """
+    try:
+        state = agent.get_state(config)
+    except Exception as exc:
+        logger.warning("get_state failed (no checkpointer?): %s", exc)
+        return None
+
+    interrupts = getattr(state, "interrupts", ()) or ()
+    if not interrupts:
+        return None
+
+    interrupt_value = interrupts[0].value
+    if not isinstance(interrupt_value, dict):
+        interrupt_value = {"raw": interrupt_value}
+
+    return {
+        "type": "hitl_approval",
+        "tool_name": interrupt_value.get("tool", ""),
+        "tool_args": interrupt_value.get("args", {}),
+        "thread_id": thread_id,
+    }
 
 
 def _process_event(event: dict, thread_id: str) -> dict | None:

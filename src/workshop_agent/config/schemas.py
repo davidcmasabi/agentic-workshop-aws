@@ -213,6 +213,41 @@ class RegistryInfo(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Tool input schemas (canonical location per CLAUDE.md)
+# ---------------------------------------------------------------------------
+
+
+class ReadSkillInput(BaseModel):
+    """Input schema for the read_skill_file tool."""
+
+    skill_path: str = Field(
+        description=(
+            "Relative path to the skill file inside the skills directory, "
+            "e.g. 'example-skill/SKILL.md'. Do not include directory traversal sequences."
+        )
+    )
+
+
+class BrowseInput(BaseModel):
+    """Input schema for browser navigation."""
+
+    url: str = Field(description="The URL to navigate to and retrieve content from.")
+    task: str = Field(
+        description="Plain-language description of what to extract or do on the page."
+    )
+
+
+class RunCodeInput(BaseModel):
+    """Input schema for code execution."""
+
+    code: str = Field(description="Python code to execute in the sandbox.")
+    description: str = Field(
+        default="",
+        description="Short description of what this code does (for logging).",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Streaming event shapes
 # ---------------------------------------------------------------------------
 

@@ -27,16 +27,8 @@ def build_code_interpreter_tool(region: str = "us-east-1") -> Any | None:
             CodeInterpreter as CodeInterpreterClient,
         )
         from langchain_core.tools import tool
-        from pydantic import BaseModel, Field
 
-        class RunCodeInput(BaseModel):
-            """Input schema for code execution."""
-
-            code: str = Field(description="Python code to execute in the sandbox.")
-            description: str = Field(
-                default="",
-                description="Short description of what this code does (for logging).",
-            )
+        from workshop_agent.config.schemas import RunCodeInput
 
         ci_client = CodeInterpreterClient(region_name=region)
 

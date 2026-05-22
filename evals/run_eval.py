@@ -23,6 +23,7 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -71,19 +72,17 @@ def _load_dataset(dataset_path: str) -> list[dict]:
     return cases
 
 
-def _run_agent_on_case(case: dict, thread_id: str) -> str:
+def _run_agent_on_case(case: dict, thread_id: str, agent: Any) -> str:
     """Invoke the WorkshopAgent for one dataset case.
 
     Args:
         case: Dataset row dict with 'input' key.
         thread_id: Unique thread ID for this eval run.
+        agent: Pre-built WorkshopAgent instance (shared across cases).
 
     Returns:
         Agent's response string.
     """
-    from workshop_agent import WorkshopAgent
-
-    agent = WorkshopAgent.from_env()
     return agent.invoke(case["input"], thread_id=thread_id)
 
 
@@ -326,12 +325,69 @@ def _judge_single_case(
     }
 
 
+def _build_agent() -> Any:
+    """Build and return a WorkshopAgent instance for evaluation.
+
+    Returns:
+        Ready-to-use WorkshopAgent instance.
+    """
+    from workshop_agent import WorkshopAgent
+
+    return WorkshopAgent.from_env()
+
+
+def _run_case_with_error_handling(
+    case: dict,
+    case_id: str,
+    thread_id: str,
+    agent: Any,
+    criteria: list[dict],
+    judge_model_id: str,
+) -> dict:
+    """Run agent and judge for a single case, handling errors gracefully.
+
+    Args:
+        case: Dataset row dict.
+        case_id: Resolved case identifier.
+        thread_id: Unique thread ID for this run.
+        agent: Pre-built WorkshopAgent instance.
+        criteria: Criteria list from judge.yaml.
+        judge_model_id: Model alias or Bedrock ID for the judge.
+
+    Returns:
+        Per-case result dict.
+    """
+    try:
+        agent_answer = _run_agent_on_case(case, thread_id=thread_id, agent=agent)
+    except Exception as exc:
+        logger.error("Agent failed for case %s: %s", case_id, exc)
+        agent_answer = f"[Agent error: {exc}]"
+
+    try:
+        return _judge_single_case(case, agent_answer, criteria, judge_model_id)
+    except Exception as exc:
+        logger.error("Judge failed for case %s: %s", case_id, exc)
+        return {
+            "case_id": case_id,
+            "question": case["input"],
+            "expected": case.get("expected", ""),
+            "actual": agent_answer,
+            "scores": [],
+            "overall_score": 0.0,
+            "passed": False,
+            "error": str(exc),
+        }
+
+
 def _process_all_cases(
     dataset: list[dict],
     criteria: list[dict],
     judge_model_id: str,
 ) -> list[dict]:
     """Run every dataset case through the agent and then the judge.
+
+    Builds the WorkshopAgent once and reuses it across all cases to avoid
+    repeated construction overhead.
 
     Args:
         dataset: List of case dicts from the JSONL file.
@@ -341,6 +397,7 @@ def _process_all_cases(
     Returns:
         List of per-case result dicts.
     """
+    agent = _build_agent()
     results = []
     run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
 
@@ -348,28 +405,9 @@ def _process_all_cases(
         case_id = str(case.get("id", f"case-{i}"))
         thread_id = f"eval-{run_ts}-{case_id}"
         logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
-
-        try:
-            agent_answer = _run_agent_on_case(case, thread_id=thread_id)
-        except Exception as exc:
-            logger.error("Agent failed for case %s: %s", case_id, exc)
-            agent_answer = f"[Agent error: {exc}]"
-
-        try:
-            result = _judge_single_case(case, agent_answer, criteria, judge_model_id)
-        except Exception as exc:
-            logger.error("Judge failed for case %s: %s", case_id, exc)
-            result = {
-                "case_id": case_id,
-                "question": case["input"],
-                "expected": case.get("expected", ""),
-                "actual": agent_answer,
-                "scores": [],
-                "overall_score": 0.0,
-                "passed": False,
-                "error": str(exc),
-            }
-
+        result = _run_case_with_error_handling(
+            case, case_id, thread_id, agent, criteria, judge_model_id
+        )
         results.append(result)
 
     return results

@@ -62,8 +62,8 @@ output "codebuild_role_arn" {
 }
 
 output "dns_name" {
-  description = "Per-user DNS name (e.g. alice.agents.example.com). Empty when hosted_zone_id is not set."
-  value       = (local.create_dns && local.create_agentcore_runtime) ? aws_route53_record.agent[0].fqdn : ""
+  description = "Per-user DNS name placeholder. Always empty until an ALB/CloudFront-fronted deployment is added to dns.tf."
+  value       = ""
 }
 
 output "name_prefix" {

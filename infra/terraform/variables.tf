@@ -38,9 +38,9 @@ variable "image_tag" {
 }
 
 variable "create_runtime" {
-  description = "Set to true to create the AgentCore Runtime resource. Set to false for the first apply when the container image does not yet exist. Workflow: (1) terraform apply (create_runtime=false) to provision ECR + IAM; (2) scripts/deploy.sh to build and push the image; (3) terraform apply (create_runtime=true) to create the runtime."
+  description = "Set to true to create the AgentCore Runtime resource. Defaults to false because the container image does not exist on the first apply. Workflow: (1) terraform apply (default, create_runtime=false) to provision ECR + IAM + Memory + Guardrail; (2) scripts/deploy.sh to build and push the image; (3) terraform apply -var create_runtime=true -var image_tag=<tag> to create the runtime."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "environment" {

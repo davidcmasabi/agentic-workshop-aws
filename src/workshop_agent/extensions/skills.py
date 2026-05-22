@@ -18,24 +18,14 @@ from typing import Any
 
 import yaml
 from langchain_core.tools import tool
-from pydantic import BaseModel, Field
+
+from workshop_agent.config.schemas import ReadSkillInput
 
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 FORBIDDEN_PREFIXES: list[str] = ["internal-", "admin-"]
-
-
-class ReadSkillInput(BaseModel):
-    """Input schema for the read_skill_file tool."""
-
-    skill_path: str = Field(
-        description=(
-            "Relative path to the skill file inside the skills directory, "
-            "e.g. 'example-skill/SKILL.md'. Do not include directory traversal sequences."
-        )
-    )
 
 
 def discover_skills(skills_dir: Path | None = None) -> list[dict[str, Any]]:

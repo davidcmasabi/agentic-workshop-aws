@@ -15,6 +15,11 @@
 # reject the ARN if created in the same apply run before IAM propagates (~15s).
 # A depends_on on the role policy ensures the policy is attached before the
 # memory resource is created.
+#
+# event_expiry_duration schema:
+#   The provider attribute is schema.Int32Attribute (an integer number of days,
+#   valid range 7-365). var.event_expiry_days is type = number, which maps
+#   correctly to Int32Attribute. No conversion or string formatting is needed.
 # ---------------------------------------------------------------------------
 
 resource "aws_bedrockagentcore_memory" "this" {

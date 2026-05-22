@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import pytest
 
-from workshop_agent.facade import WorkshopAgent, _process_event
+from workshop_agent.facade import (
+    WorkshopAgent,
+    _build_config,
+    _detect_pending_interrupt,
+    _process_event,
+)
 
 
 class TestProcessEvent:

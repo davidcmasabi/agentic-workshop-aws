@@ -24,15 +24,8 @@ def build_browser_tool(region: str = "us-east-1") -> Any | None:
     try:
         from bedrock_agentcore.tools.browser_client import BrowserClient
         from langchain_core.tools import tool
-        from pydantic import BaseModel, Field
 
-        class BrowseInput(BaseModel):
-            """Input schema for browser navigation."""
-
-            url: str = Field(description="The URL to navigate to and retrieve content from.")
-            task: str = Field(
-                description="Plain-language description of what to extract or do on the page."
-            )
+        from workshop_agent.config.schemas import BrowseInput
 
         browser_client = BrowserClient(region_name=region)
 

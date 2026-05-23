@@ -6,6 +6,11 @@ resource "aws_ecr_repository" "this" {
   name                 = local.ecr_repo_name
   image_tag_mutability = "MUTABLE"
 
+  # force_delete lets `terraform destroy` remove the repo even when it still
+  # contains images. Without this, teardown fails on workshop accounts because
+  # iterative builds leave images in the repo.
+  force_delete = true
+
   image_scanning_configuration {
     scan_on_push = true
   }

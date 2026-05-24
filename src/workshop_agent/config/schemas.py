@@ -217,7 +217,7 @@ class EvalCriterion(BaseModel):
 class JudgeConfig(BaseModel):
     """Loaded from configs/eval/judge.yaml."""
 
-    dataset: str = Field(default="evals/datasets/example.jsonl")
+    dataset: str = Field(default="evals/datasets/example.yaml")
     judge_model: str = Field(default="sonnet-4.6")
     criteria: list[EvalCriterion] = Field(default_factory=list)
     pass_threshold: float = Field(default=3.5)

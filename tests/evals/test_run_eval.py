@@ -33,21 +33,23 @@ from evals.run_eval import (
 
 
 @pytest.fixture()
-def tmp_jsonl(tmp_path: Path) -> Path:
-    """Write a minimal two-case JSONL file and return its path.
+def tmp_dataset(tmp_path: Path) -> Path:
+    """Write a minimal two-case YAML dataset and return its path.
 
     Args:
         tmp_path: Pytest tmp_path fixture.
 
     Returns:
-        Path to the JSONL file.
+        Path to the YAML file.
     """
+    import yaml as _yaml
+
     data = [
         {"id": "t1", "input": "What is 2+2?", "expected": "4"},
         {"id": "t2", "input": "Say hello", "expected": "Hello!"},
     ]
-    p = tmp_path / "dataset.jsonl"
-    p.write_text("\n".join(json.dumps(d) for d in data), encoding="utf-8")
+    p = tmp_path / "dataset.yaml"
+    p.write_text(_yaml.safe_dump(data), encoding="utf-8")
     return p
 
 
@@ -102,21 +104,21 @@ def sample_results(sample_criteria: list[dict]) -> list[dict]:
 
 
 class TestLoadDataset:
-    def test_loads_valid_jsonl(self, tmp_jsonl: Path) -> None:
-        cases = _load_dataset(str(tmp_jsonl))
+    def test_loads_valid_yaml(self, tmp_dataset: Path) -> None:
+        cases = _load_dataset(str(tmp_dataset))
         assert len(cases) == 2
         assert cases[0]["id"] == "t1"
         assert cases[1]["input"] == "Say hello"
 
     def test_raises_on_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
-            _load_dataset(str(tmp_path / "nonexistent.jsonl"))
+            _load_dataset(str(tmp_path / "nonexistent.yaml"))
 
-    def test_skips_blank_lines(self, tmp_path: Path) -> None:
-        p = tmp_path / "d.jsonl"
-        p.write_text('{"id":"a","input":"q","expected":"e"}\n\n\n', encoding="utf-8")
-        cases = _load_dataset(str(p))
-        assert len(cases) == 1
+    def test_raises_on_non_list_yaml(self, tmp_path: Path) -> None:
+        p = tmp_path / "bad.yaml"
+        p.write_text("just: a-mapping\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="list"):
+            _load_dataset(str(p))
 
 
 # ---------------------------------------------------------------------------
@@ -241,12 +243,12 @@ class TestJudgeSingleCase:
 
 
 class TestRunEvaluation:
-    def test_returns_summary_dict(self, tmp_jsonl: Path, tmp_path: Path) -> None:
+    def test_returns_summary_dict(self, tmp_dataset: Path, tmp_path: Path) -> None:
         """run_evaluation() returns a dict with required keys when everything is mocked."""
         from workshop_agent.config.schemas import EvalCriterion, JudgeConfig
 
         judge_cfg = JudgeConfig(
-            dataset=str(tmp_jsonl),
+            dataset=str(tmp_dataset),
             judge_model="haiku",
             criteria=[
                 EvalCriterion(name="helpfulness", description="helpful"),
@@ -281,12 +283,12 @@ class TestRunEvaluation:
         assert "json_report_path" in summary
         assert "markdown_report_path" in summary
 
-    def test_json_report_written(self, tmp_jsonl: Path, tmp_path: Path) -> None:
+    def test_json_report_written(self, tmp_dataset: Path, tmp_path: Path) -> None:
         """Verifies the JSON report file is created."""
         from workshop_agent.config.schemas import EvalCriterion, JudgeConfig
 
         judge_cfg = JudgeConfig(
-            dataset=str(tmp_jsonl),
+            dataset=str(tmp_dataset),
             judge_model="haiku",
             criteria=[EvalCriterion(name="helpfulness", description="helpful")],
             pass_threshold=3.0,
@@ -318,12 +320,12 @@ class TestRunEvaluation:
         assert "summary" in content
         assert "results" in content
 
-    def test_markdown_report_written(self, tmp_jsonl: Path, tmp_path: Path) -> None:
+    def test_markdown_report_written(self, tmp_dataset: Path, tmp_path: Path) -> None:
         """Verifies the Markdown report file is created."""
         from workshop_agent.config.schemas import EvalCriterion, JudgeConfig
 
         judge_cfg = JudgeConfig(
-            dataset=str(tmp_jsonl),
+            dataset=str(tmp_dataset),
             judge_model="haiku",
             criteria=[EvalCriterion(name="accuracy", description="accurate")],
             pass_threshold=3.0,

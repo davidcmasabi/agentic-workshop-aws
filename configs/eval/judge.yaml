@@ -5,7 +5,7 @@
 # ============================================================
 
 # The list of test questions to ask the agent.
-dataset: evals/datasets/example.jsonl
+dataset: evals/datasets/example.yaml
 
 # Which model grades the answers: haiku | nova-lite | sonnet-4.6
 judge_model: sonnet-4.6

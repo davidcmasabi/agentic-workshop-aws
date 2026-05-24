@@ -63,6 +63,16 @@ output "codebuild_role_arn" {
   value       = aws_iam_role.codebuild.arn
 }
 
+output "codebuild_project_name" {
+  description = "Name of the CodeBuild project used by scripts/deploy.sh to trigger image builds without local Docker."
+  value       = aws_codebuild_project.this.name
+}
+
+output "codebuild_source_bucket" {
+  description = "S3 bucket name where scripts/deploy.sh uploads the zipped build context (source.zip) before triggering CodeBuild."
+  value       = aws_s3_bucket.codebuild_source.bucket
+}
+
 output "dns_name" {
   description = "Per-user DNS name placeholder. Always empty until an ALB/CloudFront-fronted deployment is added to dns.tf."
   value       = ""

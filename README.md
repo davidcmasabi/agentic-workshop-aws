@@ -46,10 +46,11 @@ Install these once:
 
 | Tool | Check | Notes |
 |------|-------|-------|
-| AWS CLI + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore resources |
+| AWS CLI + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore, CodeBuild, S3 resources |
 | Terraform ≥ 1.9 | `terraform -version` | Provisions your environment |
 | `uv` | `uv --version` | Python package manager — [install](https://docs.astral.sh/uv/) |
-| Docker | `docker --version` | Only needed for Step 8 (deploy) |
+
+You do **not** need Docker locally — Step 8 builds the container in AWS CodeBuild.
 
 **Enable Bedrock model access** (one-time, in the AWS Console):
 Bedrock → *Model access* → enable **Claude Haiku 4.5**, **Claude Sonnet 4.6**,
@@ -199,8 +200,9 @@ Prefer the terminal? `uv run python app/cli.py chat`.
 
 ## Step 8 — Deploy to AgentCore Runtime
 
-One command builds the container image, pushes it to ECR, creates (or updates)
-the AgentCore Runtime, and wires CloudWatch log delivery:
+One command zips your code, sends it to **AWS CodeBuild** (which builds the
+ARM64 container image and pushes to ECR for you — no Docker needed locally),
+creates or updates the AgentCore Runtime, and wires CloudWatch log delivery:
 
 ```bash
 scripts/deploy.sh
@@ -235,6 +237,33 @@ To also send traces to **Langfuse**: set `observability.langfuse.enabled: true`
 in your user config and put `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` in `.env`.
 The Langfuse host is configured via `observability.langfuse.host` in `config.yaml`
 (default: `https://cloud.langfuse.com`).
+
+---
+
+## Security — who can invoke your deployed agent
+
+Your AgentCore Runtime is deployed with `networkMode: PUBLIC`. The endpoint
+is reachable from any IP **but every call must be signed with AWS IAM
+credentials** (SigV4). Anonymous requests are rejected with `AccessDenied`.
+
+In other words: it's a "public endpoint, IAM-gated" — the same model AWS uses
+for Bedrock, S3, DynamoDB, etc. You cannot `curl` it from the internet.
+
+**Who can invoke it today:** any AWS principal in your account with
+`bedrock-agentcore:InvokeAgentRuntime` permission on your runtime's ARN.
+In a workshop sandbox account that's typically you and your teammates.
+
+**To tighten access further** (pick what fits your scenario):
+
+| Option | When to use | How |
+|--------|-------------|-----|
+| Scoped IAM policy | Lock the runtime to specific users/roles | Grant `bedrock-agentcore:InvokeAgentRuntime` on your runtime ARN only to those principals; deny everyone else |
+| IP allow-list | Restrict by office/VPN IP | Add an `aws:SourceIp` condition to the IAM policy |
+| VPC-only | Compliance / no public addressability | Set `networkMode: VPC` on the runtime; reach it via interface endpoints |
+| OAuth inbound auth | Non-AWS callers (e.g. a web app's end users) | Configure the runtime's `authorizerConfiguration` with your OAuth/JWT provider |
+
+Workshop default (sandbox account, IAM-gated public endpoint) is fine for
+demos. For production, layer on at least scoped IAM + IP allow-list.
 
 ---
 

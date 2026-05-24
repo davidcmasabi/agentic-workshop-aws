@@ -356,22 +356,17 @@ This requires `aws.agentcore_memory_id` to be set in your user YAML
 
 ## 9. Deploying to AgentCore
 
-Deploy only after the agent works correctly in local runs.
+Deploy only after the agent works correctly in local runs. **No local Docker
+is required** — the image is built on AWS CodeBuild (ARM64) and pushed to ECR.
 
 ```bash
-# 1. Build and push the container image
 scripts/deploy.sh
-
-# 2. Create the AgentCore Runtime (first time only)
-terraform -chdir=infra/terraform apply \
-  -var user_name=<you> \
-  -var create_runtime=true \
-  -var image_tag=$(git rev-parse --short HEAD)
 ```
 
-The `create_runtime=true` flag is intentionally separate from the first
-`terraform apply` (Step 1 in README.md) because the Runtime requires a
-container image to exist first.
+`deploy.sh` packages your source, uploads it to S3, kicks off CodeBuild, waits
+for the build to finish, then creates or updates the AgentCore Runtime and
+wires CloudWatch log delivery. Re-run `scripts/deploy.sh` any time you change
+your tools or config.
 
 After deployment, test it:
 
@@ -379,16 +374,7 @@ After deployment, test it:
 scripts/smoke_test.sh
 ```
 
-Or use the AWS console: Bedrock AgentCore → Runtimes → `awsworkshop-<you>` → Test.
-
-When you update your tools or config, run `scripts/deploy.sh` again and then:
-
-```bash
-terraform -chdir=infra/terraform apply \
-  -var user_name=<you> \
-  -var create_runtime=true \
-  -var image_tag=$(git rev-parse --short HEAD)
-```
+Or use the AWS console: Bedrock AgentCore → Runtimes → `awsworkshop_<you>` → Test.
 
 ---
 
@@ -400,7 +386,7 @@ answer with an LLM judge, and produces a pass/fail report.
 Edit `configs/eval/judge.yaml` to describe what a good answer looks like:
 
 ```yaml
-dataset: evals/datasets/example.jsonl
+dataset: evals/datasets/example.yaml
 
 judge_model: sonnet-4.6      # haiku | nova-lite | sonnet-4.6
 
@@ -431,10 +417,18 @@ Tips for a useful evaluation:
   adjust the guardrail, or add a skill.
 - Use `sonnet-4.6` as judge model for reliable scoring even when the agent
   uses a cheaper model.
-- Add your own questions to `evals/datasets/example.jsonl` — the example
+- Add your own questions to `evals/datasets/example.yaml` — the example
   dataset ships with generic questions; replace them with domain-specific ones.
 
 ---
+
+## 10b. Security & access
+
+The deployed runtime has `networkMode: PUBLIC` but every call must be signed
+with AWS IAM (SigV4) — anonymous requests are rejected. Only AWS principals
+with `bedrock-agentcore:InvokeAgentRuntime` on the runtime's ARN can invoke it.
+To tighten access: scope IAM to specific principals, add `aws:SourceIp`
+conditions, switch to `networkMode: VPC`, or configure OAuth inbound auth.
 
 ## 11. Observability
 

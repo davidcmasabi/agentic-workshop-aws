@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 logger = logging.getLogger(__name__)
 
 # Ensure both src/ and repo root are importable when run as a script.
@@ -46,7 +48,7 @@ from workshop_agent.config.loader import (  # noqa: E402
 
 
 def _load_dataset(dataset_path: str) -> list[dict]:
-    """Load a JSONL dataset file into a list of case dicts.
+    """Load a YAML dataset file into a list of case dicts.
 
     Args:
         dataset_path: Path relative to the repo root or absolute.
@@ -56,20 +58,18 @@ def _load_dataset(dataset_path: str) -> list[dict]:
 
     Raises:
         FileNotFoundError: When the dataset file does not exist.
+        ValueError: When the YAML does not parse to a list.
     """
     path = Path(dataset_path)
     if not path.is_absolute():
         path = _REPO_ROOT / path
     if not path.exists():
         raise FileNotFoundError(f"Dataset not found: {path}")
-
-    cases = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line:
-            cases.append(json.loads(line))
-    logger.info("Loaded %d cases from %s", len(cases), path)
-    return cases
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    if not isinstance(data, list):
+        raise ValueError(f"Dataset must be a YAML list of cases: {path}")
+    logger.info("Loaded %d cases from %s", len(data), path)
+    return data
 
 
 def _run_agent_on_case(case: dict, thread_id: str, agent: Any) -> str:

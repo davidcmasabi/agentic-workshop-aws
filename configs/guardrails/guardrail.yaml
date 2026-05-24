@@ -2,12 +2,22 @@
 #  GUARDRAIL POLICY  (plain language — safe for non-technical edits)
 #  After editing: run `terraform apply` to update your guardrail,
 #  then test it in the AWS Bedrock console -> Guardrails -> Test.
+#
+#  Every section below has a SUPPORTS list — pick from those values only.
+#  Anything outside the list will fail at `terraform apply`.
 # ============================================================
 
 name: workshop-guardrail
 description: Safety guardrail for the workshop agent.
 
-# Topics the agent must refuse. Add your own with a name + definition.
+# ------------------------------------------------------------
+# blocked_topics
+# ------------------------------------------------------------
+# Topics the agent must refuse. Up to 30 topics per guardrail.
+# Per topic:
+#   name        max 100 chars, letters/digits/spaces/-_!?.
+#   definition  max 200 chars  (Bedrock's hard cap)
+#   examples    up to 5 example phrases, each max 100 chars
 blocked_topics:
   - name: legal-advice
     definition: Requests for specific legal advice or interpretation of laws.
@@ -18,7 +28,16 @@ blocked_topics:
     examples:
       - "Which stocks should I buy?"
 
-# Harmful-content filters. Strength is one of: NONE | LOW | MEDIUM | HIGH
+# ------------------------------------------------------------
+# content_filters
+# ------------------------------------------------------------
+# Strength of harmful-content detection on both inputs and outputs.
+# SUPPORTS exactly these six filter types — list any subset:
+#   hate, insults, sexual, violence, misconduct, prompt_attack
+# SUPPORTS strengths:
+#   NONE | LOW | MEDIUM | HIGH
+# Note: PROMPT_ATTACK only applies to the input — output strength is
+# always forced to NONE by Bedrock (the Terraform module handles this).
 content_filters:
   hate: HIGH
   insults: HIGH
@@ -27,16 +46,48 @@ content_filters:
   misconduct: HIGH
   prompt_attack: HIGH
 
-# Exact words/phrases to block.
+# ------------------------------------------------------------
+# blocked_words
+# ------------------------------------------------------------
+# Exact words or short phrases to block. Up to 10,000 entries;
+# each entry max 100 chars. Case-insensitive.
 blocked_words:
   - example-blocked-phrase
 
-# Personal data handling. action is one of: BLOCK | ANONYMIZE
+# ------------------------------------------------------------
+# pii (Sensitive information)
+# ------------------------------------------------------------
+# Detect personal data and either redact (ANONYMIZE) or block.
+# Each entry: { type: <one of the SUPPORTS list>, action: BLOCK | ANONYMIZE }
+#
+# SUPPORTS — General types:
+#   ADDRESS, AGE, AWS_ACCESS_KEY, AWS_SECRET_KEY,
+#   CREDIT_DEBIT_CARD_CVV, CREDIT_DEBIT_CARD_EXPIRY, CREDIT_DEBIT_CARD_NUMBER,
+#   DRIVER_ID, EMAIL, INTERNATIONAL_BANK_ACCOUNT_NUMBER,
+#   IP_ADDRESS, LICENSE_PLATE, MAC_ADDRESS, NAME, PASSWORD, PHONE,
+#   PIN, SWIFT_CODE, URL, USERNAME, VEHICLE_IDENTIFICATION_NUMBER
+#
+# SUPPORTS — USA-specific:
+#   US_BANK_ACCOUNT_NUMBER, US_BANK_ROUTING_NUMBER,
+#   US_INDIVIDUAL_TAX_IDENTIFICATION_NUMBER,
+#   US_PASSPORT_NUMBER, US_SOCIAL_SECURITY_NUMBER
+#
+# SUPPORTS — UK-specific:
+#   UK_NATIONAL_HEALTH_SERVICE_NUMBER,
+#   UK_NATIONAL_INSURANCE_NUMBER,
+#   UK_UNIQUE_TAXPAYER_REFERENCE_NUMBER
+#
+# SUPPORTS — Canada-specific:
+#   CA_HEALTH_NUMBER, CA_SOCIAL_INSURANCE_NUMBER
 pii:
   - type: EMAIL
     action: ANONYMIZE
   - type: CREDIT_DEBIT_CARD_NUMBER
     action: BLOCK
 
-# Message shown to the user when the guardrail blocks something.
+# ------------------------------------------------------------
+# blocked_message
+# ------------------------------------------------------------
+# Message returned to the user when the guardrail blocks something.
+# Max 500 chars.
 blocked_message: "I can't help with that request. Please try something else."

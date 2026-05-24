@@ -1,0 +1,46 @@
+version: 0.2
+
+# ---------------------------------------------------------------------------
+# buildspec.yml — CodeBuild ARM64 Docker build + ECR push
+# ---------------------------------------------------------------------------
+# Required environment variables (passed by deploy.sh via --environment-variables-override):
+#   IMAGE_REPO_NAME  — full ECR repository URL (e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com/awsworkshop-alice)
+#   IMAGE_TAG        — deterministic tag derived from git short SHA (e.g. abc1234 or abc1234-dirty)
+#
+# The CodeBuild project also sets AWS_DEFAULT_REGION as a project-level variable.
+# privileged_mode = true (set on the project) is required for Docker-in-Docker.
+#
+# Build host: aws/codebuild/amazonlinux2-aarch64-standard:3.0 (native ARM64).
+# No QEMU emulation — the produced image runs natively on AgentCore ARM64 workers.
+# ---------------------------------------------------------------------------
+
+phases:
+  pre_build:
+    commands:
+      - echo "Validating required environment variables..."
+      - |
+        if [ -z "${IMAGE_REPO_NAME:-}" ]; then
+          echo "ERROR: IMAGE_REPO_NAME is not set." >&2
+          exit 1
+        fi
+      - |
+        if [ -z "${IMAGE_TAG:-}" ] || [ "${IMAGE_TAG}" = "latest" ]; then
+          echo "ERROR: IMAGE_TAG must be a deterministic tag (git SHA or timestamp), not empty or 'latest'." >&2
+          exit 1
+        fi
+      - echo "Authenticating to Amazon ECR..."
+      - aws ecr get-login-password --region "${AWS_DEFAULT_REGION}" | docker login --username AWS --password-stdin "${IMAGE_REPO_NAME}"
+      - echo "Pre-build complete. Image target: ${IMAGE_REPO_NAME}:${IMAGE_TAG}"
+
+  build:
+    commands:
+      - echo "Building Docker image for linux/arm64 (native host — no QEMU)..."
+      - docker build --provenance=false -t "${IMAGE_REPO_NAME}:${IMAGE_TAG}" .
+      - echo "Build complete."
+
+  post_build:
+    commands:
+      - echo "Pushing image to ECR..."
+      - docker push "${IMAGE_REPO_NAME}:${IMAGE_TAG}"
+      - echo "Push complete. Image: ${IMAGE_REPO_NAME}:${IMAGE_TAG}"
+      - echo "Build finished on $(date -u '+%Y-%m-%dT%H:%M:%SZ')"

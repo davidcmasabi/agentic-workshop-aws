@@ -82,15 +82,21 @@ def _check_env_ready() -> tuple[bool, str]:
 
 
 @st.cache_resource(show_spinner="Loading agent...")
-def _get_agent(model_override: str | None) -> object:
-    """Build and cache a WorkshopAgent instance for the given model.
+def _get_agent(model_override: str | None, mode: str = "local") -> object:
+    """Build and cache an agent instance for the given model and mode.
 
     Args:
         model_override: Model alias override, or None to use config default.
+        mode: "local" for in-process, "remote" for deployed AgentCore Runtime.
 
     Returns:
-        WorkshopAgent instance.
+        Agent instance (WorkshopAgent or RemoteWorkshopAgent).
     """
+    if mode == "remote":
+        from workshop_agent.remote import RemoteWorkshopAgent
+
+        return RemoteWorkshopAgent.from_env()
+
     from workshop_agent import WorkshopAgent
 
     return WorkshopAgent.from_env(model_override=model_override or None)
@@ -107,6 +113,7 @@ def _init_session_state() -> None:
         "thread_id": f"session-{uuid.uuid4().hex[:8]}",
         "messages": [],
         "selected_model": "haiku",
+        "selected_mode": "local",
         "pending_hitl": None,
         "eval_summary": None,
         "eval_running": False,
@@ -128,9 +135,7 @@ def _render_session_panel(agent: object) -> None:
     Args:
         agent: WorkshopAgent instance (used to list and load sessions).
     """
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
 
     st.sidebar.markdown("### Your Conversations")
 
@@ -152,9 +157,7 @@ def _render_session_list(agent: object) -> None:
     Args:
         agent: WorkshopAgent instance.
     """
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
 
     try:
         sessions = agent.list_sessions()
@@ -183,9 +186,7 @@ def _switch_session(agent: object, session_id: str) -> None:
         agent: WorkshopAgent instance.
         session_id: The session ID to switch to.
     """
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
 
     st.session_state.thread_id = session_id
     st.session_state.pending_hitl = None
@@ -255,9 +256,7 @@ def _render_registry(agent: object) -> None:
     Args:
         agent: WorkshopAgent instance.
     """
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
 
     with st.sidebar.expander("What this agent can do", expanded=False):
         try:
@@ -302,8 +301,14 @@ def _render_registry(agent: object) -> None:
 def _render_chat_history() -> None:
     """Render the conversation history from session state."""
     for msg in st.session_state.messages:
+        content = msg["content"]
+        if isinstance(content, list):
+            # Defensive: a list of content blocks slipped through. Flatten.
+            content = "".join(
+                b.get("text", "") if isinstance(b, dict) else str(b) for b in content
+            )
         with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+            st.markdown(content)
 
 
 def _render_hitl_widget(agent: object) -> None:
@@ -316,9 +321,7 @@ def _render_hitl_widget(agent: object) -> None:
     if hitl is None:
         return
 
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
 
     tool_name = hitl.get("tool_name", "unknown")
     tool_args = hitl.get("tool_args", {})
@@ -347,9 +350,7 @@ def _handle_hitl_decision(agent: object, thread_id: str, decision: str) -> None:
         thread_id: Thread ID that was interrupted.
         decision: 'approve' or 'reject'.
     """
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
     st.session_state.pending_hitl = None
 
     try:
@@ -375,9 +376,7 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
         user_input: The user's message text.
         thread_id: Session thread ID.
     """
-    from workshop_agent import WorkshopAgent
-
-    assert isinstance(agent, WorkshopAgent)
+    _ = agent
 
     token_container = st.empty()
     full_response = ""
@@ -607,6 +606,30 @@ def _render_eval_tab() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _render_mode_picker() -> str:
+    """Render the local/remote mode picker and return the selected mode."""
+    st.sidebar.markdown("### Execution mode")
+    mode = st.sidebar.radio(
+        "Where should the agent run?",
+        options=["local", "remote"],
+        format_func=lambda m: (
+            "Local (in this Streamlit process)" if m == "local"
+            else "Remote (deployed AgentCore Runtime)"
+        ),
+        index=0 if st.session_state.selected_mode == "local" else 1,
+        key="mode_radio",
+        help=(
+            "Local runs the agent here for fast iteration. "
+            "Remote invokes your deployed AgentCore Runtime via aws.runtime_arn."
+        ),
+    )
+    if mode != st.session_state.selected_mode:
+        st.session_state.selected_mode = mode
+        st.cache_resource.clear()
+        st.rerun()
+    return mode
+
+
 def _render_sidebar(agent: object) -> None:
     """Render the complete sidebar with all sections.
 
@@ -614,6 +637,8 @@ def _render_sidebar(agent: object) -> None:
         agent: WorkshopAgent instance.
     """
     st.sidebar.title("Workshop Agent")
+    st.sidebar.markdown("---")
+    _render_mode_picker()
     st.sidebar.markdown("---")
     _render_model_picker()
     st.sidebar.markdown("---")
@@ -643,7 +668,10 @@ def main() -> None:
         st.stop()
 
     try:
-        agent = _get_agent(st.session_state.selected_model)
+        agent = _get_agent(
+            st.session_state.selected_model,
+            mode=st.session_state.selected_mode,
+        )
     except Exception as exc:
         st.error(
             f"Could not start the agent: {exc}. "

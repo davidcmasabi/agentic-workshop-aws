@@ -28,6 +28,36 @@ from workshop_agent.config.schemas import RegistryInfo
 from workshop_agent.config.settings import AgentConfig
 from workshop_agent.core.runtime import sanitize_id
 
+
+def _content_to_text(content: Any) -> str:
+    """Flatten LangChain message content into plain text.
+
+    Bedrock/Anthropic chat streams yield chunks whose `.content` may be:
+      - a plain string, or
+      - a list of content-block dicts: [{"type":"text","text":"..."}, ...]
+
+    Args:
+        content: Raw chunk content (str | list[dict] | None).
+
+    Returns:
+        Concatenated text. Non-text blocks (e.g. tool_use) are dropped — they
+        surface as separate streaming events.
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, dict):
+                if block.get("type") == "text" and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+            elif isinstance(block, str):
+                parts.append(block)
+        return "".join(parts)
+    return str(content)
+
 logger = logging.getLogger(__name__)
 
 
@@ -239,7 +269,9 @@ class WorkshopAgent:
             },
         )
         messages = result.get("messages", [])
-        return str(messages[-1].content) if messages else "No response after resume."
+        if not messages:
+            return "No response after resume."
+        return _content_to_text(messages[-1].content) or "No response after resume."
 
     def list_sessions(self) -> list[dict]:
         """Return all sessions from AgentCore Memory for the current user.
@@ -252,6 +284,7 @@ class WorkshopAgent:
         return list_sessions(
             self._user.aws.agentcore_memory_id,
             self._harness.aws.region,
+            actor_id=sanitize_id(self._user.user_name),
         )
 
     def get_history(self, thread_id: str) -> list[dict]:
@@ -269,6 +302,7 @@ class WorkshopAgent:
             self._user.aws.agentcore_memory_id,
             thread_id,
             self._harness.aws.region,
+            actor_id=sanitize_id(self._user.user_name),
         )
 
     def registry(self) -> dict:
@@ -397,9 +431,10 @@ def _process_event(event: dict, thread_id: str) -> dict | None:
 
     if kind == "on_chat_model_stream":
         chunk = event.get("data", {}).get("chunk")
-        content = getattr(chunk, "content", "") if chunk else ""
-        if content:
-            return {"type": "token", "content": str(content)}
+        raw = getattr(chunk, "content", "") if chunk else ""
+        text = _content_to_text(raw)
+        if text:
+            return {"type": "token", "content": text}
 
     elif kind == "on_tool_start":
         return {

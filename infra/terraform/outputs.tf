@@ -92,7 +92,7 @@ output "user_config_yaml" {
 aws:
   agentcore_memory_id: ${aws_bedrockagentcore_memory.this.id}
   guardrail_id: ${aws_bedrock_guardrail.this.guardrail_id}
-  guardrail_version: ${aws_bedrock_guardrail_version.this.version}
+  guardrail_version: "${aws_bedrock_guardrail_version.this.version}"
   runtime_arn: ${local.create_agentcore_runtime ? aws_bedrockagentcore_agent_runtime.this[0].agent_runtime_arn : ""}
 EOT
 }

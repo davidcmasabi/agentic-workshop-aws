@@ -37,6 +37,13 @@ TF_DIR="${TF_DIR:-${REPO_ROOT}/infra/terraform}"
 
 AWS_REGION="${AWS_REGION:-us-east-1}"
 
+# Make every external command (aws-cli v2, terraform) non-interactive — no
+# pager, no colour, no "do you mean...?" tips. Workshop participants should
+# never have to press Enter to page through output.
+export AWS_PAGER=""
+export NO_COLOR="${NO_COLOR:-1}"
+export TF_IN_AUTOMATION="1"
+
 # ---------------------------------------------------------------------------
 # Helper: read a single terraform output value
 # ---------------------------------------------------------------------------
@@ -270,9 +277,9 @@ echo "[3/5] Updating AgentCore Runtime ..."
 if [[ -z "${RUNTIME_ID}" || "${RUNTIME_ID}" == "PLACEHOLDER" ]]; then
   echo "  No runtime ID found. Creating via Terraform ..."
   terraform -chdir="${TF_DIR}" apply \
+    -input=false -auto-approve -no-color \
     -var "image_tag=${IMAGE_TAG}" \
-    -var "create_runtime=true" \
-    -auto-approve
+    -var "create_runtime=true"
   RUNTIME_ID="$(resolve_tf_output runtime_id)"
   echo "  Created runtime: ${RUNTIME_ID}"
 else
@@ -287,10 +294,10 @@ else
 
   # Reconcile Terraform state so the next `terraform plan` is clean.
   terraform -chdir="${TF_DIR}" apply \
+    -input=false -auto-approve -no-color \
     -var "image_tag=${IMAGE_TAG}" \
     -var "create_runtime=true" \
-    -target=aws_bedrockagentcore_agent_runtime.this \
-    -auto-approve
+    -target=aws_bedrockagentcore_agent_runtime.this
 fi
 
 # ---------------------------------------------------------------------------
@@ -377,4 +384,5 @@ echo "  Image       : ${FULL_IMAGE}"
 echo ""
 echo "Next steps:"
 echo "  1. Run scripts/smoke_test.sh to verify the deployment"
-echo "  2. Fill your user config: terraform -chdir=${TF_DIR} output -raw user_config_yaml"
+echo "  2. Refresh your user config with the new runtime_arn:"
+echo "     uv run python scripts/bootstrap_user.py <your-name> --skip-apply"

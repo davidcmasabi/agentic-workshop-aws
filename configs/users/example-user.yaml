@@ -18,20 +18,30 @@ model: haiku
 aws:
   agentcore_memory_id: ""
   guardrail_id: ""
-  guardrail_version: DRAFT
+  guardrail_version: "DRAFT"   # must be quoted: Bedrock expects a string
   runtime_arn: ""
 
 # Optional AgentCore capabilities. Turn on only what you need.
+# When enabled, these add tools to your agent under the names shown in
+# parentheses — list those names under human_in_the_loop to gate them.
 capabilities:
-  browser: false            # AgentCore Browser session (web browsing)
-  code_interpreter: false   # AgentCore Code Interpreter (runs Python safely)
+  browser: false            # AgentCore Browser session (tool name: browse_web)
+  code_interpreter: false   # AgentCore Code Interpreter (tool name: run_python)
 
 # Human-in-the-loop: the agent pauses for your approval before running
 # any tool named here. Leave the list empty to never pause.
+# Built-in candidates: delete_file, browse_web, run_python — plus any tool
+# you add under tools/.
 human_in_the_loop:
   enabled: true
   approval_required_tools:
     - delete_file
+
+# Guardrails apply scope. "both" runs the Bedrock guardrail on the user
+# message AND on the assistant's reply. Use "input" or "output" to scope to
+# one side only (cheaper, but less safe).
+guardrails:
+  apply_to: both            # input | output | both
 
 # External MCP servers to connect. Names must exist in mcp/mcp_servers.json.
 mcp_servers:

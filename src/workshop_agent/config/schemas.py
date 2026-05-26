@@ -5,11 +5,29 @@ Every schema used by tools, middleware, config, and state lives here.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any
 
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing_extensions import TypedDict
+
+# Repo root: this file is src/workshop_agent/config/schemas.py
+# parents[3] = repo root.
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def resolve_repo_path(value: str | Path) -> Path:
+    """Resolve a path against the repo root unless it's already absolute.
+
+    Args:
+        value: A string or Path from YAML.
+
+    Returns:
+        Absolute Path anchored at the repo root.
+    """
+    p = Path(value)
+    return p if p.is_absolute() else (_REPO_ROOT / p).resolve()
 
 # ---------------------------------------------------------------------------
 # Agent state
@@ -69,11 +87,23 @@ class AgentSection(BaseModel):
 
 
 class PathsConfig(BaseModel):
-    """Directory paths from config.yaml."""
+    """Directory paths from config.yaml. Relative paths resolve against the repo root."""
 
     tools_dir: str = Field(default="tools")
     skills_dir: str = Field(default="skills")
     mcp_config: str = Field(default="mcp/mcp_servers.json")
+
+    @property
+    def tools_path(self) -> Path:
+        return resolve_repo_path(self.tools_dir)
+
+    @property
+    def skills_path(self) -> Path:
+        return resolve_repo_path(self.skills_dir)
+
+    @property
+    def mcp_config_path(self) -> Path:
+        return resolve_repo_path(self.mcp_config)
 
 
 class LangfuseHarnessConfig(BaseModel):
@@ -117,6 +147,13 @@ class UserAwsConfig(BaseModel):
     guardrail_version: str = Field(default="DRAFT")
     runtime_arn: str = Field(default="")
 
+    @field_validator("guardrail_version", mode="before")
+    @classmethod
+    def _coerce_version_to_str(cls, v: Any) -> str:
+        # Terraform emits guardrail_version as an unquoted integer (e.g. "1"),
+        # which YAML parses as int. The Bedrock API requires a string.
+        return str(v) if v is not None else "DRAFT"
+
 
 class CapabilitiesConfig(BaseModel):
     """Optional AgentCore capability flags."""
@@ -130,6 +167,23 @@ class HITLConfig(BaseModel):
 
     enabled: bool = Field(default=True)
     approval_required_tools: list[str] = Field(default_factory=list)
+
+
+class GuardrailsApplyConfig(BaseModel):
+    """Per-user guardrail scope flags.
+
+    apply_to: input | output | both — default is both (workshop-safe).
+    """
+
+    apply_to: str = Field(default="both")
+
+    @field_validator("apply_to", mode="before")
+    @classmethod
+    def _norm(cls, v: Any) -> str:
+        value = str(v or "both").strip().lower()
+        if value not in {"input", "output", "both"}:
+            return "both"
+        return value
 
 
 class LangfuseConfig(BaseModel):
@@ -152,6 +206,7 @@ class UserConfig(BaseModel):
     aws: UserAwsConfig = Field(default_factory=UserAwsConfig)
     capabilities: CapabilitiesConfig = Field(default_factory=CapabilitiesConfig)
     human_in_the_loop: HITLConfig = Field(default_factory=HITLConfig)
+    guardrails: GuardrailsApplyConfig = Field(default_factory=GuardrailsApplyConfig)
     mcp_servers: list[str] = Field(default_factory=list)
     skills_enabled: bool = Field(default=True)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
@@ -229,12 +284,22 @@ class JudgeConfig(BaseModel):
 
 
 class MCPServerEntry(BaseModel):
-    """One entry from mcp/mcp_servers.json."""
+    """One entry from mcp/mcp_servers.json.
 
-    url: str
+    Supports both streamable-HTTP and stdio transports. For stdio, set
+    transport="stdio" and provide `command`, `args`, and optional `env`.
+    For streamable-HTTP (default) set `url` and optional `headers`.
+    """
+
     transport: str = Field(default="streamable_http")
     description: str = Field(default="")
+    # Streamable-HTTP fields
+    url: str = Field(default="")
     headers: dict[str, str] = Field(default_factory=dict)
+    # Stdio fields
+    command: str = Field(default="")
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

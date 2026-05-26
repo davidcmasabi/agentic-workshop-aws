@@ -59,8 +59,7 @@ def _load_builtin_tools(harness_config: HarnessConfig) -> list[Any]:
     """
     from workshop_agent.extensions.tools import load_all_tools
 
-    tools_dir = _REPO_ROOT / harness_config.paths.tools_dir
-    return load_all_tools(tools_dir)
+    return load_all_tools(harness_config.paths.tools_path)
 
 
 def _load_skill_tools(harness_config: HarnessConfig) -> list[Any]:
@@ -74,8 +73,7 @@ def _load_skill_tools(harness_config: HarnessConfig) -> list[Any]:
     """
     from workshop_agent.extensions.skills import build_read_skill_tool
 
-    skills_dir = _REPO_ROOT / harness_config.paths.skills_dir
-    tool = build_read_skill_tool(skills_dir)
+    tool = build_read_skill_tool(harness_config.paths.skills_path)
     return [tool]
 
 
@@ -98,8 +96,7 @@ def _load_mcp_tools(
     from workshop_agent.config.loader import load_mcp_servers
     from workshop_agent.extensions.mcp import load_mcp_tools_sync
 
-    mcp_config_path = _REPO_ROOT / harness_config.paths.mcp_config
-    all_servers = load_mcp_servers(mcp_config_path)
+    all_servers = load_mcp_servers(harness_config.paths.mcp_config_path)
     return load_mcp_tools_sync(user_config.mcp_servers, all_servers)
 
 
@@ -153,9 +150,9 @@ def get_registry_info(
     from workshop_agent.extensions.skills import discover_skills
     from workshop_agent.extensions.tools import load_all_tools
 
-    tools_dir = _REPO_ROOT / harness_config.paths.tools_dir
-    skills_dir = _REPO_ROOT / harness_config.paths.skills_dir
-    mcp_path = _REPO_ROOT / harness_config.paths.mcp_config
+    tools_dir = harness_config.paths.tools_path
+    skills_dir = harness_config.paths.skills_path
+    mcp_path = harness_config.paths.mcp_config_path
 
     all_tools = load_all_tools(tools_dir)
     tool_names = [t.name for t in all_tools if hasattr(t, "name")]

@@ -66,15 +66,50 @@ def _build_server_configs(
         if entry is None:
             logger.warning("MCP server '%s' not found in mcp_servers.json; skipping.", name)
             continue
-        cfg: dict[str, Any] = {
-            "transport": entry.transport,
-            "url": entry.url,
-        }
-        if entry.headers:
-            cfg["headers"] = entry.headers
+        cfg = _entry_to_config(entry)
+        if cfg is None:
+            logger.warning("MCP server '%s' has invalid transport config; skipping.", name)
+            continue
         configs[name] = cfg
-        logger.info("MCP server queued: %s (%s)", name, entry.url)
+        logger.info(
+            "MCP server queued: %s (%s)",
+            name,
+            cfg.get("url") or cfg.get("command", ""),
+        )
     return configs
+
+
+def _entry_to_config(entry: MCPServerEntry) -> dict[str, Any] | None:
+    """Translate an MCPServerEntry into a MultiServerMCPClient config block.
+
+    Supports two transports: streamable_http (URL-based) and stdio
+    (launches a local subprocess). Anything else falls back to streamable_http.
+
+    Args:
+        entry: Parsed MCP server entry.
+
+    Returns:
+        Config dict or None when required fields are missing.
+    """
+    transport = (entry.transport or "streamable_http").lower()
+    if transport == "stdio":
+        if not entry.command:
+            return None
+        cfg: dict[str, Any] = {
+            "transport": "stdio",
+            "command": entry.command,
+            "args": list(entry.args),
+        }
+        if entry.env:
+            cfg["env"] = dict(entry.env)
+        return cfg
+
+    if not entry.url:
+        return None
+    cfg = {"transport": transport or "streamable_http", "url": entry.url}
+    if entry.headers:
+        cfg["headers"] = dict(entry.headers)
+    return cfg
 
 
 async def _fetch_tools(server_configs: dict[str, dict]) -> list[Any]:

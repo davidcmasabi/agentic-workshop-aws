@@ -83,6 +83,7 @@ def _add_guardrail(user_config: UserConfig, harness_config: HarnessConfig) -> An
         guardrail_id=user_config.aws.guardrail_id,
         guardrail_version=user_config.aws.guardrail_version,
         region_name=harness_config.aws.region,
+        apply_to=user_config.guardrails.apply_to,
     )
 
 

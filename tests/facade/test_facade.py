@@ -172,11 +172,15 @@ class TestWorkshopAgentRegistry:
         mock_user.skills_enabled = False
         mock_user.capabilities.browser = False
         mock_user.capabilities.code_interpreter = False
+        from workshop_agent.config.schemas import resolve_repo_path
         mock_harness = MagicMock()
         mock_harness.agent.recursion_limit = 1000
         mock_harness.paths.tools_dir = "tools"
         mock_harness.paths.skills_dir = "skills"
         mock_harness.paths.mcp_config = "mcp/mcp_servers.json"
+        mock_harness.paths.tools_path = resolve_repo_path("tools")
+        mock_harness.paths.skills_path = resolve_repo_path("skills")
+        mock_harness.paths.mcp_config_path = resolve_repo_path("mcp/mcp_servers.json")
         wa = WorkshopAgent(MagicMock(), MagicMock(), mock_user, mock_harness)
         registry = wa.registry()
         assert isinstance(registry, dict)

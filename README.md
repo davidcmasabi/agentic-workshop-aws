@@ -58,94 +58,91 @@ and **Amazon Nova Lite** in your region.
 
 ---
 
-## Step 1 — Provision your environment
+**IAM permissions** — the principal you'll run `terraform apply` and
+`scripts/deploy.sh` as needs Bedrock, AgentCore, ECR, CodeBuild, S3, IAM
+(role create/pass within the `awsworkshop-*` prefix), and CloudWatch Logs
+write access. For a sandbox account you can attach `PowerUserAccess`; for a
+tighter setup, use
+[`infra/terraform/iam-bootstrap.example.json`](infra/terraform/iam-bootstrap.example.json)
+as a starting point.
 
-This creates your own isolated AWS resources, all named `awsworkshop-<you>-…`.
-
-First create your Terraform variables file (this is read by every `terraform`
-command and by `scripts/deploy.sh`, so you only set your name once):
-
-```bash
-cd infra/terraform
-cp terraform.tfvars.example terraform.tfvars   # then edit: set user_name = "your-name"
-terraform init
-terraform apply
-```
-
-`user_name` must be lowercase letters, digits, and hyphens (max 20 chars).
-
-This provisions: AgentCore Memory, a Bedrock Guardrail, an ECR repository, IAM
-roles, and a CloudWatch log group. (The AgentCore Runtime is created later in
-Step 8, once your container image exists.)
-
-Optional — give yourself a DNS name: set `hosted_zone_id` in `terraform.tfvars`.
-
-See [`infra/terraform/README.md`](infra/terraform/README.md) for details.
-
-## Step 2 — Local setup
+## Step 1 — Local setup
 
 ```bash
-cd ../..                       # back to the repo root
 uv sync                        # install dependencies
-cp .env.example .env
+cp .env.example .env           # only Langfuse keys live here (optional)
 ```
 
 `.env` holds **only** the two Langfuse secret keys. All AWS resource IDs
 live in `config.yaml` and your per-user YAML.
 
-Paste your Terraform outputs into your user YAML — this is automated:
+## Step 2 — Bootstrap your environment (one command)
 
 ```bash
-terraform -chdir=infra/terraform output -raw user_config_yaml
+uv run python scripts/bootstrap_user.py your-name
 ```
 
-Copy the printed `aws:` block into `configs/users/your-name.yaml`.
+This script:
 
-Then open `config.yaml` and set `active_user: your-name` (the name you used in Step 1).
+1. Writes `infra/terraform/terraform.tfvars` pinned to `user_name = "your-name"`.
+2. Runs `terraform init` + `terraform apply -auto-approve` non-interactively.
+3. Reads the Terraform outputs (AgentCore Memory, Guardrail, runtime ARN).
+4. Creates `configs/users/your-name.yaml` from `example-user.yaml` and patches
+   in the AWS resource IDs.
+5. Sets `active_user: your-name` in `config.yaml`.
 
-## Step 3 — Configure your agent
+`user_name` must be lowercase letters, digits, and hyphens (max 20 chars).
+Re-run with `--skip-apply` to refresh your user YAML from Terraform without
+re-applying (useful after `scripts/deploy.sh` creates the runtime).
 
-Your agent is described by one YAML file. Create yours from the example:
+If you'd rather do it by hand, the long-form steps are still in
+[`infra/terraform/README.md`](infra/terraform/README.md).
 
-```bash
-cp configs/users/example-user.yaml configs/users/your-name.yaml
-```
+## Step 3 — (Optional) Tune your agent config
 
-Open it and edit — every option is commented in plain language:
+The bootstrap script already wrote `configs/users/your-name.yaml`. Open it
+to change the model, capabilities, HITL list, MCP servers, etc. — every
+option is documented inline. The defaults are workshop-safe.
 
 ```yaml
 user_name: your-name
-model: haiku                 # haiku | nova-lite | sonnet-4.6
-aws:                         # fill from: terraform output -raw user_config_yaml
-  agentcore_memory_id: ""
-  guardrail_id: ""
-  guardrail_version: DRAFT
-  runtime_arn: ""
+model: haiku                       # haiku | nova-lite | sonnet-4.6
+aws:
+  agentcore_memory_id: "awsworkshop_your_name-..."
+  guardrail_id: "abc1234"
+  guardrail_version: "1"           # quoted; Bedrock expects a string
+  runtime_arn: "arn:aws:bedrock-agentcore:..."
 capabilities:
-  browser: false             # AgentCore Browser (web browsing)
-  code_interpreter: false    # AgentCore Code Interpreter (runs Python)
+  browser: false                   # tool name when enabled: browse_web
+  code_interpreter: false          # tool name when enabled: run_python
 human_in_the_loop:
   enabled: true
-  approval_required_tools: [delete_file]
-mcp_servers: [deepwiki]
+  approval_required_tools:
+    - delete_file                  # add browse_web / run_python to gate them
+guardrails:
+  apply_to: both                   # input | output | both
+mcp_servers:
+  - deepwiki
 skills_enabled: true
 observability:
   langfuse:
     enabled: false
 ```
 
-Then open `config.yaml` and set `active_user: your-name`.
-
 ## Step 4 — Add tools, MCP servers, and skills
 
 **Tools** — drop a Python file in `tools/`. Every `@tool` function is picked up
 automatically. See [`tools/example_tool.py`](tools/example_tool.py).
 
-**MCP servers** — these are *external* services. Add a URL to
+**MCP servers** — these are *external* services. Add an entry to
 [`mcp/mcp_servers.json`](mcp/mcp_servers.json), then list its name under
-`mcp_servers` in your config. Two free, no-auth examples ship ready to use:
-- `deepwiki` — ask questions about any public GitHub repo.
-- `aws-knowledge` — official AWS documentation.
+`mcp_servers` in your config. Two transports are supported:
+
+- **`streamable_http`** — public URL, no install needed. Examples:
+  - `deepwiki` — ask questions about any public GitHub repo.
+  - `aws-knowledge` — official AWS documentation.
+- **`stdio`** — launches a local subprocess; great for npm/pypi MCP servers
+  (e.g. `filesystem-stdio-example`).
 
 **Skills** — create `skills/<your-skill>/SKILL.md` with a `name` + `description`
 frontmatter and instructions in the body. See
@@ -189,6 +186,11 @@ uv run streamlit run app/streamlit.py
 ```
 
 In the browser you get:
+- **Execution mode** — switch between **Local** (the agent runs in this
+  Streamlit process — fastest iteration) and **Remote** (the UI invokes
+  your deployed AgentCore Runtime via `aws.runtime_arn`). Remote mode
+  becomes available once `scripts/deploy.sh` has completed and your
+  user YAML's `runtime_arn` is populated.
 - **Sidebar** — switch models, start/resume sessions, see your tools/MCPs/skills.
 - **Chat** — talk to your agent; approve/reject HITL prompts inline.
 - **Evaluate** — run the evaluation (Step 9) with one click.
@@ -196,7 +198,7 @@ In the browser you get:
 Sessions are stored in AgentCore Memory, so you can close the UI and **resume an
 old conversation later** from the sidebar.
 
-Prefer the terminal? `uv run python app/cli.py chat`.
+Prefer the terminal? `uv run python app/cli.py chat --stream`.
 
 ## Step 8 — Deploy to AgentCore Runtime
 

@@ -82,6 +82,7 @@ def build_guardrail_middleware(
     guardrail_id: str,
     guardrail_version: str = "DRAFT",
     region_name: str = "us-east-1",
+    apply_to: str = "both",
 ) -> Any | None:
     """Build a Bedrock guardrail middleware or None when no ID is configured.
 
@@ -89,6 +90,7 @@ def build_guardrail_middleware(
         guardrail_id: Bedrock guardrail ID (empty string = disabled).
         guardrail_version: Guardrail version.
         region_name: AWS region.
+        apply_to: "input" | "output" | "both" — which sides to check.
 
     Returns:
         AgentMiddleware subclass instance or None.
@@ -97,9 +99,15 @@ def build_guardrail_middleware(
         logger.info("No guardrail ID configured; guardrail middleware skipped.")
         return None
 
+    scope = (apply_to or "both").lower()
+    check_input = scope in {"input", "both"}
+    check_output = scope in {"output", "both"}
+
     try:
         from langchain.agents.middleware import AgentMiddleware, hook_config
         from langchain_core.messages import AIMessage
+
+        from workshop_agent.facade import _content_to_text
 
         class _GuardrailMiddleware(AgentMiddleware, BedrockGuardrailMiddleware):
             """LangChain-compatible Bedrock guardrail middleware."""
@@ -116,11 +124,13 @@ def build_guardrail_middleware(
             @hook_config(can_jump_to=["end"])
             def before_agent(self, state: dict, runtime: Any) -> dict | None:
                 """Block bad input before the agent runs."""
+                if not check_input:
+                    return None
                 messages = state.get("messages", [])
                 if not messages:
                     return None
-                content = getattr(messages[-1], "content", "") or ""
-                if self._check_guardrail(str(content), "INPUT"):
+                content = _content_to_text(getattr(messages[-1], "content", ""))
+                if content and self._check_guardrail(content, "INPUT"):
                     logger.info("Input blocked by guardrail %s", self._guardrail_id)
                     return {
                         "messages": [AIMessage(content=self._fallback)],
@@ -128,7 +138,28 @@ def build_guardrail_middleware(
                     }
                 return None
 
-        logger.info("Guardrail middleware enabled: %s", guardrail_id)
+            def after_agent(self, state: dict, runtime: Any) -> dict | None:
+                """Block harmful assistant output before it is returned."""
+                if not check_output:
+                    return None
+                messages = state.get("messages", [])
+                if not messages:
+                    return None
+                last = messages[-1]
+                # Only screen assistant messages.
+                if getattr(last, "type", "") not in {"ai", "assistant"}:
+                    return None
+                content = _content_to_text(getattr(last, "content", ""))
+                if content and self._check_guardrail(content, "OUTPUT"):
+                    logger.info("Output blocked by guardrail %s", self._guardrail_id)
+                    # Replace the last AI message with the fallback by appending.
+                    return {"messages": [AIMessage(content=self._fallback)]}
+                return None
+
+        logger.info(
+            "Guardrail middleware enabled: id=%s apply_to=%s",
+            guardrail_id, scope,
+        )
         return _GuardrailMiddleware()
     except ImportError as exc:
         logger.warning("Could not build guardrail middleware: %s", exc)

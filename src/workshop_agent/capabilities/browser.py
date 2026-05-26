@@ -27,7 +27,10 @@ def build_browser_tool(region: str = "us-east-1") -> Any | None:
 
         from workshop_agent.config.schemas import BrowseInput
 
-        browser_client = BrowserClient(region_name=region)
+        try:
+            browser_client = BrowserClient(region=region)
+        except TypeError:
+            browser_client = BrowserClient(region_name=region)
 
         @tool(args_schema=BrowseInput)
         def browse_web(url: str, task: str) -> str:

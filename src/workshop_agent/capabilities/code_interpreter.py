@@ -30,7 +30,10 @@ def build_code_interpreter_tool(region: str = "us-east-1") -> Any | None:
 
         from workshop_agent.config.schemas import RunCodeInput
 
-        ci_client = CodeInterpreterClient(region_name=region)
+        try:
+            ci_client = CodeInterpreterClient(region=region)
+        except TypeError:
+            ci_client = CodeInterpreterClient(region_name=region)
 
         @tool(args_schema=RunCodeInput)
         def run_python(code: str, description: str = "") -> str:

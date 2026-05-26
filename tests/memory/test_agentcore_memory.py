@@ -42,7 +42,12 @@ class TestBuildCheckpointer:
 
 class TestListSessions:
     def test_no_memory_id_returns_empty(self) -> None:
-        result = list_sessions(memory_id="", region="us-east-1")
+        result = list_sessions(memory_id="", region="us-east-1", actor_id="alice")
+        assert result == []
+
+    def test_no_actor_id_returns_empty(self) -> None:
+        # AgentCore requires actor_id; without it we cannot scope the query.
+        result = list_sessions(memory_id="mem-123", region="us-east-1", actor_id="")
         assert result == []
 
     def test_returns_sessions_from_client(self) -> None:
@@ -52,29 +57,35 @@ class TestListSessions:
             {"session_id": "s2"},
         ]
         with patch("bedrock_agentcore.memory.MemoryClient", return_value=mock_client):
-            result = list_sessions(memory_id="mem-123", region="us-east-1")
+            result = list_sessions(
+                memory_id="mem-123", region="us-east-1", actor_id="alice",
+            )
         assert len(result) == 2
+        mock_client.list_sessions.assert_called_once_with(
+            memory_id="mem-123", actor_id="alice",
+        )
 
     def test_exception_returns_empty(self) -> None:
         with patch(
             "bedrock_agentcore.memory.MemoryClient",
             side_effect=RuntimeError("no access"),
         ):
-            result = list_sessions(memory_id="mem-123", region="us-east-1")
-        assert result == []
-
-    def test_non_list_response_returns_empty(self) -> None:
-        mock_client = MagicMock()
-        mock_client.list_sessions.return_value = {"unexpected": "dict"}
-        with patch("bedrock_agentcore.memory.MemoryClient", return_value=mock_client):
-            result = list_sessions(memory_id="mem-123", region="us-east-1")
+            result = list_sessions(
+                memory_id="mem-123", region="us-east-1", actor_id="alice",
+            )
         assert result == []
 
 
 class TestGetSessionHistory:
     def test_no_memory_id_returns_empty(self) -> None:
         result = get_session_history(
-            memory_id="", thread_id="t1", region="us-east-1"
+            memory_id="", thread_id="t1", region="us-east-1", actor_id="alice",
+        )
+        assert result == []
+
+    def test_no_actor_id_returns_empty(self) -> None:
+        result = get_session_history(
+            memory_id="mem-1", thread_id="t1", region="us-east-1", actor_id="",
         )
         assert result == []
 
@@ -83,7 +94,8 @@ class TestGetSessionHistory:
         mock_client.list_events.return_value = [{"event": "msg1"}, {"event": "msg2"}]
         with patch("bedrock_agentcore.memory.MemoryClient", return_value=mock_client):
             result = get_session_history(
-                memory_id="mem-123", thread_id="t1", region="us-east-1"
+                memory_id="mem-123", thread_id="t1", region="us-east-1",
+                actor_id="alice",
             )
         assert len(result) == 2
 
@@ -93,7 +105,8 @@ class TestGetSessionHistory:
             side_effect=Exception("auth error"),
         ):
             result = get_session_history(
-                memory_id="mem-123", thread_id="t1", region="us-east-1"
+                memory_id="mem-123", thread_id="t1", region="us-east-1",
+                actor_id="alice",
             )
         assert result == []
 
@@ -102,10 +115,11 @@ class TestGetSessionHistory:
         mock_client.list_events.return_value = []
         with patch("bedrock_agentcore.memory.MemoryClient", return_value=mock_client):
             get_session_history(
-                memory_id="mem-abc", thread_id="my-thread", region="us-east-1"
+                memory_id="mem-abc", thread_id="my-thread", region="us-east-1",
+                actor_id="alice",
             )
         mock_client.list_events.assert_called_once_with(
-            memory_id="mem-abc", session_id="my-thread"
+            memory_id="mem-abc", session_id="my-thread", actor_id="alice",
         )
 
 

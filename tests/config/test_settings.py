@@ -32,7 +32,9 @@ class TestAgentConfig:
         config = AgentConfig(_env_file=None)  # type: ignore[call-arg]
         assert not hasattr(config, "some_unknown_var")
 
-    def test_populate_by_name_works(self) -> None:
+    def test_populate_by_name_works(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+        monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
         config = AgentConfig(
             langfuse_public_key="pk-direct",
             _env_file=None,  # type: ignore[call-arg]

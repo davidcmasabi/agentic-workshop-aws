@@ -107,7 +107,9 @@ def invoke_agent(
     messages = result.get("messages", [])
     if not messages:
         return "No response generated."
-    return str(messages[-1].content)
+    from workshop_agent.facade import _content_to_text
+
+    return _content_to_text(messages[-1].content) or "No response generated."
 
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:

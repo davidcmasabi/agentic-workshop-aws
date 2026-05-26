@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -26,11 +27,23 @@ def _make_env_config(
     langfuse_public_key: str = "",
     langfuse_secret_key: str = "",
 ) -> AgentConfig:
-    return AgentConfig(
-        _env_file=None,  # type: ignore[call-arg]
-        langfuse_public_key=langfuse_public_key,
-        langfuse_secret_key=langfuse_secret_key,
-    )
+    # pydantic-settings reads process env even when _env_file=None; clear the
+    # Langfuse keys for the duration of construction so tests are deterministic
+    # regardless of the developer's local .env.
+    saved = {
+        k: os.environ.pop(k, None)
+        for k in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+    }
+    try:
+        return AgentConfig(
+            _env_file=None,  # type: ignore[call-arg]
+            langfuse_public_key=langfuse_public_key,
+            langfuse_secret_key=langfuse_secret_key,
+        )
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
 
 
 def _make_harness_config(langfuse_host: str = "https://cloud.langfuse.com") -> HarnessConfig:

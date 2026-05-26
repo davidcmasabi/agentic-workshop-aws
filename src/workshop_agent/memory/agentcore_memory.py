@@ -36,9 +36,10 @@ def build_checkpointer(memory_id: str, region: str = "us-east-1") -> Any:
     if not memory_id:
         raise MemoryNotConfiguredError(
             "aws.agentcore_memory_id is not set in your configs/users/<name>.yaml. "
-            "Run `terraform apply` to provision AgentCore Memory, then run "
-            "`terraform -chdir=infra/terraform output -raw user_config_yaml` "
-            "and paste the printed aws: block into your user YAML file. "
+            "Run the one-shot bootstrap to provision AgentCore Memory and patch your user YAML:\n"
+            "  uv run python scripts/bootstrap_user.py <your-name>\n"
+            "If you already ran terraform apply, refresh with:\n"
+            "  uv run python scripts/bootstrap_user.py <your-name> --skip-apply\n"
             "Sessions live in AgentCore Memory so they resume in the UI even after a restart."
         )
     return _build_agentcore_saver(memory_id, region)
@@ -60,14 +61,29 @@ def _build_agentcore_saver(memory_id: str, region: str) -> Any:
     return AgentCoreMemorySaver(memory_id=memory_id, region_name=region)
 
 
-def list_sessions(memory_id: str, region: str = "us-east-1") -> list[dict]:
-    """List sessions from AgentCore memory via MemoryClient.
+def _memory_client(region: str) -> Any:
+    """Build a MemoryClient. AgentCore SDK changed the kw arg name across versions."""
+    from bedrock_agentcore.memory import MemoryClient
+
+    try:
+        return MemoryClient(region_name=region)
+    except TypeError:
+        return MemoryClient(region=region)
+
+
+def list_sessions(
+    memory_id: str,
+    region: str = "us-east-1",
+    actor_id: str = "",
+) -> list[dict]:
+    """List sessions for an actor from AgentCore memory.
 
     Falls back to empty list when memory_id is not set or client unavailable.
 
     Args:
         memory_id: AgentCore memory resource ID.
         region: AWS region.
+        actor_id: Required by AgentCore — sessions are scoped per actor.
 
     Returns:
         List of session dicts with at least a 'session_id' key.
@@ -75,12 +91,13 @@ def list_sessions(memory_id: str, region: str = "us-east-1") -> list[dict]:
     if not memory_id:
         logger.debug("list_sessions: no memory_id configured.")
         return []
+    if not actor_id:
+        logger.debug("list_sessions: no actor_id; returning empty.")
+        return []
     try:
-        from bedrock_agentcore.memory import MemoryClient
-
-        client = MemoryClient(region_name=region)
-        sessions = client.list_sessions(memory_id=memory_id)
-        return sessions if isinstance(sessions, list) else []
+        client = _memory_client(region)
+        sessions = client.list_sessions(memory_id=memory_id, actor_id=actor_id)
+        return list(sessions) if sessions else []
     except Exception as exc:
         logger.error("list_sessions failed: %s", exc)
         return []
@@ -90,6 +107,7 @@ def get_session_history(
     memory_id: str,
     thread_id: str,
     region: str = "us-east-1",
+    actor_id: str = "",
 ) -> list[dict]:
     """Retrieve event history for a session from AgentCore memory.
 
@@ -97,18 +115,21 @@ def get_session_history(
         memory_id: AgentCore memory resource ID.
         thread_id: Session / thread identifier.
         region: AWS region.
+        actor_id: Required by AgentCore — events are scoped per actor.
 
     Returns:
         List of event dicts for the session.
     """
-    if not memory_id:
+    if not memory_id or not actor_id:
         return []
     try:
-        from bedrock_agentcore.memory import MemoryClient
-
-        client = MemoryClient(region_name=region)
-        events = client.list_events(memory_id=memory_id, session_id=thread_id)
-        return events if isinstance(events, list) else []
+        client = _memory_client(region)
+        events = client.list_events(
+            memory_id=memory_id,
+            session_id=thread_id,
+            actor_id=actor_id,
+        )
+        return list(events) if events else []
     except Exception as exc:
         logger.error("get_session_history failed: %s", exc)
         return []

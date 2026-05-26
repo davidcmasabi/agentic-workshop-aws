@@ -148,9 +148,11 @@ def _decode_runtime_body(body: Any) -> str:
 
 
 def _extract_response_text(raw: str) -> str:
-    """Pull the assistant text out of the runtime handler's JSON envelope."""
+    """Pull the assistant text out of a JSON envelope or SSE stream."""
     if not raw:
         return ""
+    if "data: " in raw:
+        return _extract_from_sse(raw)
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
@@ -158,3 +160,30 @@ def _extract_response_text(raw: str) -> str:
     if isinstance(parsed, dict):
         return str(parsed.get("response") or parsed.get("output") or parsed)
     return str(parsed)
+
+
+def _extract_from_sse(raw: str) -> str:
+    """Extract the final response text from an SSE stream body.
+
+    Args:
+        raw: Raw SSE body (data: {...}\\n\\n lines).
+
+    Returns:
+        Final assistant response string.
+    """
+    last_response = ""
+    for line in raw.split("\n"):
+        line = line.strip()
+        if not line.startswith("data: "):
+            continue
+        try:
+            ev = json.loads(line[6:])
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("response"):
+                last_response = str(ev["response"])
+            elif ev.get("type") == "final_answer":
+                last_response = ev.get("content", "")
+        except (json.JSONDecodeError, ValueError):
+            pass
+    return last_response

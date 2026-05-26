@@ -59,7 +59,7 @@ data "aws_iam_policy_document" "runtime_permissions" {
     resources = [aws_ecr_repository.this.arn]
   }
 
-  # Bedrock: invoke foundation models
+  # Bedrock: invoke foundation models and apply guardrails
   statement {
     sid    = "BedrockInvokeModel"
     effect = "Allow"
@@ -67,6 +67,7 @@ data "aws_iam_policy_document" "runtime_permissions" {
       "bedrock:InvokeModel",
       "bedrock:InvokeModelWithResponseStream",
       "bedrock:GetInferenceProfile",
+      "bedrock:ApplyGuardrail",
     ]
     resources = ["*"]
   }

@@ -14,24 +14,30 @@ logger = logging.getLogger(__name__)
 
 
 def _build_checkpointer(user_config: UserConfig, region: str) -> Any:
-    """Build the AgentCore Memory checkpointer.
-
-    AgentCore short-term Memory is the only checkpointer — there is no
-    MemorySaver fallback. user_config.aws.agentcore_memory_id must be set.
+    """Build the checkpointer, falling back to MemorySaver when memory is not configured.
 
     Args:
         user_config: Per-user config containing agentcore_memory_id.
         region: AWS region.
 
     Returns:
-        An AgentCoreMemorySaver instance.
-
-    Raises:
-        MemoryNotConfiguredError: If agentcore_memory_id is empty.
+        AgentCoreMemorySaver when agentcore_memory_id is set, else MemorySaver.
     """
-    from workshop_agent.memory.agentcore_memory import build_checkpointer
+    from workshop_agent.memory.agentcore_memory import (
+        MemoryNotConfiguredError,
+        build_checkpointer,
+    )
 
-    return build_checkpointer(user_config.aws.agentcore_memory_id, region)
+    try:
+        return build_checkpointer(user_config.aws.agentcore_memory_id, region)
+    except MemoryNotConfiguredError:
+        from langgraph.checkpoint.memory import MemorySaver
+
+        logger.warning(
+            "agentcore_memory_id not configured — using in-process MemorySaver. "
+            "Sessions will not persist across restarts."
+        )
+        return MemorySaver()
 
 
 def create_agent(

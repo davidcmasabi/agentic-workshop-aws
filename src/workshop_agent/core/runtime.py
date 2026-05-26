@@ -5,8 +5,10 @@ This module is the container entrypoint. It also exposes main() for CLI use.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+from collections.abc import Generator
 from typing import Any
 
 from workshop_agent.config.loader import (
@@ -161,6 +163,25 @@ def _get_facade() -> Any:
     return _facade_singleton
 
 
+def _sse_generator(facade: Any, query: str, thread_id: str) -> Generator[str, None, None]:
+    """Sync SSE generator that bridges WorkshopAgent.stream() into text/event-stream frames.
+
+    Args:
+        facade: WorkshopAgent instance.
+        query: User message.
+        thread_id: Session identifier.
+
+    Yields:
+        SSE-formatted data frames (data: {...}\\n\\n).
+    """
+    final = ""
+    for ev in facade.stream(query, thread_id=thread_id):
+        yield f"data: {json.dumps(ev)}\n\n"
+        if ev.get("type") == "final_answer":
+            final = ev.get("content", "")
+    yield f"data: {json.dumps({'statusCode': 200, 'response': final, 'thread_id': thread_id})}\n\n"
+
+
 def _register_agentcore_app() -> Any | None:
     """Register the BedrockAgentCoreApp entrypoint if the SDK is installed.
 
@@ -177,7 +198,12 @@ def _register_agentcore_app() -> Any | None:
         app = BedrockAgentCoreApp()
 
         @app.entrypoint
-        async def agentcore_handler(event: dict, context: Any = None):  # async generator → SSE
+        def agentcore_handler(event: dict, context: Any = None) -> Any:
+            # Return StreamingResponse directly — bypasses SDK generator detection
+            # (async generator path is unreliable in Python 3.13 + OTEL wrapping).
+            # SDK's isinstance(result, Response) check passes it straight through.
+            from starlette.responses import StreamingResponse
+
             query = event.get("prompt", "")
             thread_id = sanitize_id(
                 event.get("thread_id")
@@ -186,13 +212,11 @@ def _register_agentcore_app() -> Any | None:
                 or "default"
             )
             facade = _get_facade()
-            final: str = ""
-            async for ev in facade.astream(query, thread_id=thread_id):
-                yield ev
-                if ev.get("type") == "final_answer":
-                    final = ev.get("content", "")
-            # Yield the legacy envelope last so non-streaming callers receive it.
-            yield {"statusCode": 200, "response": final, "thread_id": thread_id}
+            return StreamingResponse(
+                _sse_generator(facade, query, thread_id),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
 
         return app
     except ImportError:

@@ -67,8 +67,21 @@ class RemoteWorkshopAgent:
         thread_id: str = "default",
     ) -> Generator[dict, None, None]:
         try:
-            answer = self.invoke(message, thread_id=thread_id)
-            yield {"type": "final_answer", "content": answer}
+            actor_id = sanitize_id(self._user.user_name)
+            payload = json.dumps(
+                {"prompt": message, "thread_id": sanitize_id(thread_id), "actor_id": actor_id}
+            ).encode("utf-8")
+
+            client = self._get_client()
+            resp = client.invoke_agent_runtime(
+                agentRuntimeArn=self._user.aws.runtime_arn,
+                runtimeSessionId=sanitize_id(thread_id),
+                payload=payload,
+                contentType="application/json",
+                accept="text/event-stream",
+            )
+            body = resp.get("response") or resp.get("body")
+            yield from _stream_sse_events(body)
         except Exception as exc:
             yield {"type": "error", "message": str(exc)}
 
@@ -83,6 +96,8 @@ class RemoteWorkshopAgent:
             agentRuntimeArn=self._user.aws.runtime_arn,
             runtimeSessionId=sanitize_id(thread_id),
             payload=payload,
+            contentType="application/json",
+            accept="text/event-stream",
         )
         body = resp.get("response") or resp.get("body")
         text = _decode_runtime_body(body)
@@ -122,6 +137,44 @@ class RemoteWorkshopAgent:
             "HITL approval is not bridged through the remote runtime in this "
             "workshop scaffold. Use the local mode for HITL flows."
         )
+
+
+def _stream_sse_events(body: Any) -> Generator[dict, None, None]:
+    """Iterate typed event dicts from a StreamingBody SSE response.
+
+    Streams line-by-line so token events reach the caller immediately.
+
+    Args:
+        body: StreamingBody, bytes, or str from invoke_agent_runtime response.
+
+    Yields:
+        Typed event dicts parsed from SSE data: lines.
+    """
+    if body is None:
+        return
+
+    if hasattr(body, "iter_lines"):
+        raw_lines = body.iter_lines(chunk_size=64)
+    elif hasattr(body, "read"):
+        data = body.read()
+        raw_lines = (data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)).splitlines()
+    elif isinstance(body, bytes):
+        raw_lines = body.decode("utf-8", errors="replace").splitlines()
+    else:
+        raw_lines = str(body).splitlines()
+
+    for line in raw_lines:
+        if isinstance(line, bytes):
+            line = line.decode("utf-8", errors="replace")
+        line = line.strip()
+        if not line.startswith("data: "):
+            continue
+        try:
+            ev = json.loads(line[6:])
+            if isinstance(ev, dict):
+                yield ev
+        except (json.JSONDecodeError, ValueError):
+            pass
 
 
 def _decode_runtime_body(body: Any) -> str:

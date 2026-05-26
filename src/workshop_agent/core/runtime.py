@@ -18,6 +18,7 @@ from workshop_agent.config.settings import AgentConfig
 logger = logging.getLogger(__name__)
 
 _agent_singleton: Any = None
+_facade_singleton: Any = None
 
 
 def sanitize_id(raw: str, default: str = "default") -> str:
@@ -140,8 +141,32 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         return {"statusCode": 500, "response": f"Agent error: {exc}", "thread_id": thread_id}
 
 
+def _get_facade() -> Any:
+    """Return a cached WorkshopAgent facade sharing the compiled agent singleton.
+
+    Returns:
+        WorkshopAgent instance.
+    """
+    global _facade_singleton
+    if _facade_singleton is not None:
+        return _facade_singleton
+
+    from workshop_agent.facade import WorkshopAgent
+
+    env_config = AgentConfig()
+    harness_config = load_harness_config()
+    user_config = load_active_user_config(harness_config)
+    compiled = _get_agent()
+    _facade_singleton = WorkshopAgent(env_config, compiled, user_config, harness_config)
+    return _facade_singleton
+
+
 def _register_agentcore_app() -> Any | None:
     """Register the BedrockAgentCoreApp entrypoint if the SDK is installed.
+
+    Yields streaming events so BedrockAgentCoreApp emits SSE when the client
+    sends Accept: text/event-stream. Non-streaming callers receive the last
+    yielded event (the final_answer envelope) as a JSON response.
 
     Returns:
         App instance or None if SDK not available.
@@ -152,8 +177,22 @@ def _register_agentcore_app() -> Any | None:
         app = BedrockAgentCoreApp()
 
         @app.entrypoint
-        def agentcore_handler(event: dict, context: Any = None) -> dict:
-            return handler(event, context)
+        async def agentcore_handler(event: dict, context: Any = None):  # async generator → SSE
+            query = event.get("prompt", "")
+            thread_id = sanitize_id(
+                event.get("thread_id")
+                or event.get("session_id")
+                or getattr(context, "session_id", None)
+                or "default"
+            )
+            facade = _get_facade()
+            final: str = ""
+            async for ev in facade.astream(query, thread_id=thread_id):
+                yield ev
+                if ev.get("type") == "final_answer":
+                    final = ev.get("content", "")
+            # Yield the legacy envelope last so non-streaming callers receive it.
+            yield {"statusCode": 200, "response": final, "thread_id": thread_id}
 
         return app
     except ImportError:

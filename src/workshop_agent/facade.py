@@ -17,7 +17,7 @@ import asyncio
 import logging
 import queue
 import threading
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from typing import Any
 
 from workshop_agent.config.loader import (
@@ -230,6 +230,49 @@ class WorkshopAgent:
             thread.join(timeout=30)
 
         if not final_answer_sent and token_parts:
+            yield {"type": "final_answer", "content": "".join(token_parts)}
+
+    async def astream(
+        self,
+        message: str,
+        thread_id: str = "default",
+    ) -> AsyncGenerator[dict, None]:
+        """Async generator variant of stream() for use with BedrockAgentCoreApp.
+
+        BedrockAgentCoreApp requires an async generator (async def + yield) to
+        enable SSE streaming. This method consumes LangGraph's astream_events
+        directly on the event loop without a thread/queue bridge.
+
+        Yields dicts with the same 'type' key contract as stream().
+
+        Args:
+            message: User message.
+            thread_id: Session identifier.
+
+        Yields:
+            Event dicts with 'type' and event-specific fields.
+        """
+        actor_id = sanitize_id(self._user.user_name)
+        recursion_limit = self._harness.agent.recursion_limit
+        clean_thread_id = sanitize_id(thread_id)
+        config = _build_config(clean_thread_id, actor_id, recursion_limit)
+        token_parts: list[str] = []
+
+        async for raw_event in self._agent.astream_events(
+            {"messages": [{"role": "user", "content": message}]},
+            config=config,
+            version="v2",
+        ):
+            processed = _process_event(raw_event, clean_thread_id)
+            if processed:
+                if processed["type"] == "token":
+                    token_parts.append(processed["content"])
+                yield processed
+
+        hitl = _detect_pending_interrupt(self._agent, config, clean_thread_id)
+        if hitl:
+            yield hitl
+        elif token_parts:
             yield {"type": "final_answer", "content": "".join(token_parts)}
 
     def resume_after_hitl(

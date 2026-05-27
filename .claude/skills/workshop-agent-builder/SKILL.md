@@ -376,6 +376,18 @@ scripts/smoke_test.sh
 
 Or use the AWS console: Bedrock AgentCore → Runtimes → `awsworkshop_<you>` → Test.
 
+**Remote mode in the Streamlit UI**
+
+Switch the sidebar toggle from "Local" to "Remote" to talk to the deployed
+runtime instead of the in-process agent. The UI talks through `remote.py`,
+which calls `invoke_agent_runtime` with `accept="text/event-stream"` so the
+AgentCore proxy streams token events back live — the same incremental
+experience as local mode. This requires `aws.runtime_arn` to be populated in
+your user YAML (filled in automatically by `scripts/deploy.sh`).
+
+See `claude_docs/architecture/agentcore_sse_streaming.md` for the full
+request/response flow.
+
 ---
 
 ## 10. Evaluating Your Agent
@@ -519,6 +531,7 @@ was blocked or passed.
 |---------|---------------------|
 | `MemoryNotConfiguredError` | `aws.agentcore_memory_id` is empty in your user YAML. Run `terraform output -raw user_config_yaml` and paste the `aws:` block into your YAML. |
 | `AccessDeniedException` from Bedrock | Enable model access in the Bedrock console (Console → Bedrock → Model access). |
+| `AccessDeniedException: bedrock:ApplyGuardrail` | The runtime IAM role is missing that action. Re-run `terraform apply` to update the inline policy in `iam.tf`. |
 | Tool not called / wrong tool called | Run `uv run python app/cli.py list`. If the tool is missing, check for a syntax error or missing `@tool`. If it is present, tighten the docstring. |
 | Agent narrates instead of acting | Add "use tools; do not describe what you would do" to the docstring or system prompt context. Start with `haiku` before escalating. |
 | MCP server not connecting | Verify the URL is reachable: `curl <url>`. Confirm the name appears in both `mcp_servers.json` and your user YAML. |
@@ -527,6 +540,10 @@ was blocked or passed.
 | Wrong user config loaded | Check `active_user` in `config.yaml` — it must match a file in `configs/users/`. |
 | Terraform `user_name` rejected | Use lowercase letters, digits, and hyphens only; max 20 characters. |
 | `create_runtime` failed | The container image must exist in ECR first. Run `scripts/deploy.sh` before passing `-var create_runtime=true`. |
+| Remote mode returns a single response with no token streaming | The deployed runtime is pre-`accept` fix. Re-deploy with `scripts/deploy.sh`. The `remote.py` adapter sends `accept="text/event-stream"` to boto3; without it the AgentCore proxy buffers the full response before returning it. |
+| Remote mode response is empty or `{}` | The `runtimeSessionId` must be ≥ 33 characters. `sanitize_id()` coerces characters but does not pad length — check the raw thread_id. |
 
 For deeper issues, read `claude_docs/architecture/harness_api.md` for the
-exact public API and error contract.
+exact public API and error contract, and
+`claude_docs/architecture/agentcore_sse_streaming.md` for the end-to-end
+SSE streaming design.

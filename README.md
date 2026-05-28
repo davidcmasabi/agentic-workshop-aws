@@ -56,6 +56,10 @@ You do **not** need Docker locally — Step 8 builds the container in AWS CodeBu
 Bedrock → *Model access* → enable **Claude Haiku 4.5**, **Claude Sonnet 4.6**,
 and **Amazon Nova Lite** in your region.
 
+> 💡 Easiest path: open the **Bedrock Playground**, pick a Claude model, and
+> fill in the access-request form it prompts you with — that walks you through
+> the same model-access flow without hunting through the console.
+
 ---
 
 **IAM permissions** — the principal you'll run `terraform apply` and

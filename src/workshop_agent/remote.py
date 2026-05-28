@@ -139,10 +139,39 @@ class RemoteWorkshopAgent:
         decision: str = "approve",
         edited_args: dict | None = None,
     ) -> str:
-        return (
-            "HITL approval is not bridged through the remote runtime in this "
-            "workshop scaffold. Use the local mode for HITL flows."
+        actor_id = sanitize_id(self._user.user_name)
+        clean_thread_id = sanitize_id(thread_id)
+        runtime_session_id = _pad_runtime_session_id(clean_thread_id)
+        body: dict[str, Any] = {
+            "action": "resume",
+            "thread_id": clean_thread_id,
+            "decision": decision,
+            "actor_id": actor_id,
+        }
+        if edited_args is not None:
+            body["edited_args"] = edited_args
+        payload = json.dumps(body).encode("utf-8")
+
+        client = self._get_client()
+        resp = client.invoke_agent_runtime(
+            agentRuntimeArn=self._user.aws.runtime_arn,
+            runtimeSessionId=runtime_session_id,
+            payload=payload,
+            contentType="application/json",
+            accept="text/event-stream",
         )
+        response_body = resp.get("response") or resp.get("body")
+        final = ""
+        tokens: list[str] = []
+        for ev in _stream_sse_events(response_body):
+            ev_type = ev.get("type")
+            if ev_type == "token":
+                tokens.append(str(ev.get("content", "")))
+            elif ev_type == "final_answer":
+                final = str(ev.get("content", ""))
+            elif ev.get("response"):
+                final = str(ev["response"])
+        return final or "".join(tokens) or "No response after resume."
 
 
 def _pad_runtime_session_id(thread_id: str, min_len: int = 33) -> str:

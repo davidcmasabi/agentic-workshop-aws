@@ -71,7 +71,8 @@ class TestSetupTracing:
         env = _make_env_config(langfuse_public_key="", langfuse_secret_key="")
         user = _make_user_config(langfuse_enabled=True)
         harness = _make_harness_config()
-        with caplog.at_level(logging.WARNING):
+        # No keys -> info-level "skipping local Langfuse setup" message.
+        with caplog.at_level(logging.INFO):
             setup_tracing(env, user, harness)
         assert "LANGFUSE_PUBLIC_KEY" in caplog.text or "skipping" in caplog.text.lower()
 
@@ -96,7 +97,11 @@ class TestSetupTracing:
         ):
             setup_tracing(env, user, harness)
 
-    def test_langfuse_uses_host_from_harness_config(self) -> None:
+    def test_langfuse_uses_host_from_harness_config(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Clear env override so harness config is the source of truth.
+        monkeypatch.delenv("LANGFUSE_HOST", raising=False)
         env = _make_env_config(
             langfuse_public_key="pk-test",
             langfuse_secret_key="sk-test",
@@ -136,17 +141,21 @@ class TestSetupTracing:
         ):
             setup_tracing(env, user, harness)
 
-    def test_agentcore_tracing_status_logged(
-        self, caplog: pytest.LogCaptureFixture
+    def test_agentcore_tracing_status_logged_inside_runtime(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """When AGENT_OBSERVABILITY_ENABLED is set we are in the AgentCore
+        container; the AgentCore-status log fires and Langfuse is skipped.
+        """
         import logging
 
+        monkeypatch.setenv("AGENT_OBSERVABILITY_ENABLED", "true")
         env = _make_env_config()
         user = _make_user_config()
         harness = _make_harness_config()
         with caplog.at_level(logging.INFO):
             setup_tracing(env, user, harness)
-        assert "AgentCore" in caplog.text or "ADOT" in caplog.text or "auto-instrument" in caplog.text.lower()
+        assert "AgentCore" in caplog.text or "ADOT" in caplog.text
 
 
 if __name__ == "__main__":

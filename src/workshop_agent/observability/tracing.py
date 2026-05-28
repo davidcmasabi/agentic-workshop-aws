@@ -1,17 +1,28 @@
-"""Observability setup: AgentCore tracing always on, Langfuse by config flag.
+"""Observability setup — split by where the agent is running.
 
-AgentCore uses ADOT (AWS Distro for OpenTelemetry) auto-instrumentation.
-The container CMD must prefix with `opentelemetry-instrument` for this to
-activate in the deployed container. Locally it is a no-op.
+Strategy (intentional, simple):
 
-Langfuse is enabled when:
-  user_config.observability.langfuse.enabled == True
-  AND LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY are set in .env
+- **Inside AgentCore Runtime (the deployed container):** AgentCore Observability
+  is the single source of truth. ADOT auto-instrumentation runs via the
+  ``opentelemetry-instrument`` CMD prefix in the Dockerfile, and AgentCore's
+  own collector ingests it. We do NOT also start Langfuse in the container —
+  running both observability stacks in one process causes OTEL exporter
+  contention and is not worth the complexity for a workshop.
+
+- **Local (Streamlit / CLI dev loop):** Langfuse is the dev-friendly tracer.
+  We auto-enable it whenever ``LANGFUSE_PUBLIC_KEY`` AND
+  ``LANGFUSE_SECRET_KEY`` are present in the environment. No yaml flag, no
+  ceremony — keys in ``.env`` is the toggle.
+
+The ``observability.langfuse.enabled`` field in user yaml is now ignored;
+presence of keys is the contract. The field is kept on the schema for back-
+compat with existing user yamls but has no effect.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from workshop_agent.config.schemas import HarnessConfig, UserConfig
@@ -24,56 +35,74 @@ def setup_tracing(
     env_config: AgentConfig,
     user_config: UserConfig,
     harness_config: HarnessConfig,
-) -> None:
-    """Initialise all configured tracing backends.
+) -> Any | None:
+    """Initialise the right tracing backend and return its LangChain handler.
 
-    AgentCore observability is auto-instrumented via ADOT in the container;
-    no code is needed here for that path.
+    Returns the Langfuse ``CallbackHandler`` when running locally with keys, or
+    ``None`` otherwise. Callers (facade) attach the handler to every
+    ``invoke``/``stream`` config — LangChain v1 dropped the global callback
+    manager, so per-call injection is the only supported path.
 
     Args:
         env_config: Secret config (Langfuse keys from .env).
-        user_config: Per-user config (Langfuse enabled flag).
+        user_config: Per-user config (ignored for tracing now, kept for parity).
         harness_config: Harness config (Langfuse host from config.yaml).
     """
-    _log_agentcore_tracing_status()
-    if user_config.observability.langfuse.enabled:
-        _setup_langfuse(env_config, harness_config)
+    del user_config  # kept for signature parity; presence of keys is the toggle now
+
+    if _running_in_agentcore_runtime():
+        _log_agentcore_tracing_status()
+        return None
+
+    return _setup_langfuse_if_keys_present(env_config, harness_config)
+
+
+def _running_in_agentcore_runtime() -> bool:
+    """True when this process is running inside the deployed AgentCore container.
+
+    AgentCore Runtime sets ``AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`` (ECS-style
+    task-role credential delivery) AND our Dockerfile sets
+    ``AGENT_OBSERVABILITY_ENABLED=true``. Either signal is enough.
+    """
+    return bool(
+        os.environ.get("AGENT_OBSERVABILITY_ENABLED")
+        or os.environ.get("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
+    )
 
 
 def _log_agentcore_tracing_status() -> None:
     """Log whether AgentCore OTEL auto-instrumentation is active."""
-    import os
-
-    otel_active = bool(
-        os.environ.get("OTEL_SERVICE_NAME") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
-    )
+    otel_active = bool(os.environ.get("OTEL_SERVICE_NAME"))
     logger.info(
-        "AgentCore observability: auto-instrumented via ADOT "
-        "(container CMD must start with 'opentelemetry-instrument'). "
-        "OTEL service detected: %s",
+        "Tracing backend: AgentCore Observability (ADOT). "
+        "OTEL service detected: %s. Langfuse skipped in remote runtime.",
         otel_active,
     )
 
 
-def _setup_langfuse(env_config: AgentConfig, harness_config: HarnessConfig) -> None:
-    """Attach the Langfuse LangChain callback handler when keys are available.
+def _setup_langfuse_if_keys_present(
+    env_config: AgentConfig,
+    harness_config: HarnessConfig,
+) -> Any | None:
+    """Return a Langfuse v3 CallbackHandler when local AND keys are configured.
 
-    Args:
-        env_config: Provides Langfuse public key and secret key (from .env).
-        harness_config: Provides Langfuse host (from config.yaml).
+    LangChain 1.x removed ``get_callback_manager``; there is no global
+    registry to mutate. The handler must be passed in per-call via
+    ``config={"callbacks": [handler]}`` — the facade does that.
     """
     if not env_config.langfuse_public_key or not env_config.langfuse_secret_key:
-        logger.warning(
-            "Langfuse is enabled but LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY "
-            "are not set in .env — skipping Langfuse setup."
+        logger.info(
+            "Langfuse keys not found in .env; skipping local Langfuse setup. "
+            "Set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY to enable."
         )
-        return
+        return None
 
-    langfuse_host = harness_config.observability.langfuse.host
+    # Env var wins over config.yaml — region of keys MUST match host.
+    langfuse_host = (
+        os.environ.get("LANGFUSE_HOST")
+        or harness_config.observability.langfuse.host
+    )
     try:
-        # Langfuse v3 SDK — required for LangChain 1.x compatibility.
-        # The v2 path ``from langfuse.callback import CallbackHandler`` imports
-        # ``langchain.callbacks.base`` which was removed in LangChain 1.x.
         from langfuse import Langfuse
         from langfuse.langchain import CallbackHandler
 
@@ -83,29 +112,13 @@ def _setup_langfuse(env_config: AgentConfig, harness_config: HarnessConfig) -> N
             host=langfuse_host,
         )
         handler = CallbackHandler()
-        _register_langfuse_callback(handler)
         logger.info("Langfuse tracing enabled (host=%s)", langfuse_host)
+        return handler
     except ImportError as exc:
         logger.warning(
-            "Langfuse v3 SDK not available (%s); skipping Langfuse setup. "
-            "Run `uv sync` to install the pinned version.",
-            exc,
+            "Langfuse v3 SDK not installed (%s); run `uv sync` to enable.", exc
         )
+        return None
     except Exception as exc:
         logger.error("Langfuse setup failed: %s", exc)
-
-
-def _register_langfuse_callback(handler: Any) -> None:
-    """Register Langfuse callback in the LangChain global callback manager.
-
-    Args:
-        handler: Langfuse CallbackHandler instance.
-    """
-    try:
-        from langchain_core.callbacks import get_callback_manager
-
-        manager = get_callback_manager()
-        if handler not in manager.handlers:
-            manager.add_handler(handler)
-    except Exception as exc:
-        logger.debug("Could not register via callback manager: %s — storing on handler.", exc)
+        return None

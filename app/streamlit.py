@@ -180,28 +180,67 @@ def _render_session_list(agent: object) -> None:
         reverse=True,
     )
 
-    for session_id, created in enriched:
+    # Show the N most-recent sessions only — fetching previews for hundreds of
+    # historical sessions on every rerender would burn AgentCore Memory calls.
+    visible_limit = 25
+    visible = enriched[:visible_limit]
+
+    previews = _ensure_session_previews(agent, [sid for sid, _ in visible])
+
+    for session_id, created in visible:
         if not session_id:
             continue
-        label = _format_session_label(session_id, created)
+        preview = previews.get(session_id, "")
+        label = _format_session_label(session_id, created, preview)
         if st.button(label, key=f"session_{session_id}", width="stretch"):
             _switch_session(agent, session_id)
 
+    if len(enriched) > visible_limit:
+        st.caption(f"+ {len(enriched) - visible_limit} older session(s) hidden.")
 
-def _format_session_label(session_id: str, created: str | None) -> str:
-    """Compose a human label for the sidebar session button.
 
-    Prefer the ``createdAt`` timestamp formatted as ``YYYY-MM-DD HH:MM`` so
-    sessions are scannable. Fall back to the raw session id when no timestamp
-    is available.
+def _ensure_session_previews(agent: object, session_ids: list[str]) -> dict[str, str]:
+    """Lazily fetch first-user-message previews; cache in session_state forever.
+
+    Each preview is one ``get_history`` call. We only fetch sessions we haven't
+    already cached, so the second render onwards costs zero API calls.
     """
-    if not created:
-        short = session_id[:30] + ("..." if len(session_id) > 30 else "")
-        return short
+    cache = st.session_state.setdefault("session_previews", {})
+    for sid in session_ids:
+        if sid in cache:
+            continue
+        try:
+            history = agent.get_history(sid)
+        except Exception:
+            cache[sid] = ""
+            continue
+        first_user_text = next(
+            (h.get("content", "") for h in history if h.get("role") == "user"),
+            "",
+        )
+        cache[sid] = first_user_text.strip()
+    return cache
 
-    pretty = _format_iso_timestamp(created)
-    suffix = session_id.split("-")[-1][:8]
-    return f"{pretty} · {suffix}"
+
+def _format_session_label(
+    session_id: str,
+    created: str | None,
+    preview: str = "",
+) -> str:
+    """Compose a sidebar label — date+time on top, first-message preview below.
+
+    Streamlit buttons render newlines as separate lines, giving a compact 2-row
+    look without extra widgets.
+    """
+    if created:
+        header = _format_iso_timestamp(created)
+    else:
+        header = session_id[:30] + ("..." if len(session_id) > 30 else "")
+
+    if preview:
+        snippet = preview[:48] + ("..." if len(preview) > 48 else "")
+        return f"{header}\n{snippet}"
+    return header
 
 
 def _format_iso_timestamp(value: str) -> str:

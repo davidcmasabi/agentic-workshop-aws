@@ -92,6 +92,12 @@ class WorkshopAgent:
         self._agent = compiled_agent
         self._user = user_config
         self._harness = harness_config
+        # Set by from_env() when Langfuse keys are present (local only).
+        self._langfuse_handler: Any | None = None
+
+    def _callbacks(self) -> list[Any]:
+        """Return the per-call LangChain callback list (Langfuse handler only)."""
+        return [self._langfuse_handler] if self._langfuse_handler else []
 
     @classmethod
     def from_env(cls, model_override: str | None = None) -> WorkshopAgent:
@@ -116,7 +122,7 @@ class WorkshopAgent:
         harness_config = load_harness_config()
         user_config = load_active_user_config(harness_config)
 
-        setup_tracing(env_config, user_config, harness_config)
+        langfuse_handler = setup_tracing(env_config, user_config, harness_config)
 
         tools = build_tool_list(user_config, harness_config)
         compiled = create_agent(
@@ -128,7 +134,9 @@ class WorkshopAgent:
             user_config.user_name,
             model_override or user_config.model,
         )
-        return cls(env_config, compiled, user_config, harness_config)
+        instance = cls(env_config, compiled, user_config, harness_config)
+        instance._langfuse_handler = langfuse_handler
+        return instance
 
     def invoke(self, message: str, thread_id: str = "default") -> str:
         """Invoke the agent and return the final answer string.
@@ -153,6 +161,7 @@ class WorkshopAgent:
             thread_id=thread_id,
             actor_id=actor_id,
             recursion_limit=recursion_limit,
+            callbacks=self._callbacks(),
         )
 
     def stream(
@@ -187,7 +196,9 @@ class WorkshopAgent:
         recursion_limit = self._harness.agent.recursion_limit
         clean_thread_id = sanitize_id(thread_id)
 
-        config = _build_config(clean_thread_id, actor_id, recursion_limit)
+        config = _build_config(
+            clean_thread_id, actor_id, recursion_limit, callbacks=self._callbacks()
+        )
         event_queue: queue.Queue[dict | None] = queue.Queue()
         token_parts: list[str] = []
 
@@ -255,7 +266,9 @@ class WorkshopAgent:
         actor_id = sanitize_id(self._user.user_name)
         recursion_limit = self._harness.agent.recursion_limit
         clean_thread_id = sanitize_id(thread_id)
-        config = _build_config(clean_thread_id, actor_id, recursion_limit)
+        config = _build_config(
+            clean_thread_id, actor_id, recursion_limit, callbacks=self._callbacks()
+        )
         token_parts: list[str] = []
 
         async for raw_event in self._agent.astream_events(
@@ -311,14 +324,12 @@ class WorkshopAgent:
         if edited_args is not None:
             payload["args"] = edited_args
 
-        config = {
-            "configurable": {
-                "thread_id": clean_thread_id,
-                "actor_id": actor_id,
-            },
-            "metadata": {"actor_id": actor_id, "thread_id": clean_thread_id},
-            "recursion_limit": self._harness.agent.recursion_limit,
-        }
+        config = _build_config(
+            clean_thread_id,
+            actor_id,
+            self._harness.agent.recursion_limit,
+            callbacks=self._callbacks(),
+        )
         resume_command = Command(resume={"decisions": [payload]})
         result = _invoke_agent_sync_or_async(self._agent, resume_command, config)
         messages = result.get("messages", [])
@@ -397,6 +408,7 @@ def _build_config(
     thread_id: str,
     actor_id: str,
     recursion_limit: int,
+    callbacks: list[Any] | None = None,
 ) -> dict:
     """Build a LangGraph run config dict.
 
@@ -404,11 +416,14 @@ def _build_config(
         thread_id: Sanitized thread identifier.
         actor_id: Sanitized actor identifier.
         recursion_limit: Max recursion steps.
+        callbacks: Optional LangChain callbacks (e.g. Langfuse handler) to
+            attach to this invocation. LangChain v1 removed the global
+            callback manager, so handlers must be passed per-call.
 
     Returns:
-        Config dict with configurable, metadata, and recursion_limit keys.
+        Config dict with configurable, metadata, recursion_limit, callbacks.
     """
-    return {
+    config: dict = {
         "configurable": {
             "thread_id": thread_id,
             "actor_id": actor_id,
@@ -416,6 +431,9 @@ def _build_config(
         "metadata": {"actor_id": actor_id, "thread_id": thread_id},
         "recursion_limit": recursion_limit,
     }
+    if callbacks:
+        config["callbacks"] = callbacks
+    return config
 
 
 async def _drain_astream_events(

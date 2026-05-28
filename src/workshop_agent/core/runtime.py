@@ -80,6 +80,7 @@ def invoke_agent(
     thread_id: str = "default",
     actor_id: str = "default_user",
     recursion_limit: int = 1000,
+    callbacks: list[Any] | None = None,
 ) -> str:
     """Invoke the agent with proper configurable and metadata dual-write.
 
@@ -92,6 +93,7 @@ def invoke_agent(
         thread_id: Session identifier.
         actor_id: User / actor identifier.
         recursion_limit: LangGraph recursion cap.
+        callbacks: Optional LangChain callbacks (Langfuse handler, etc.).
 
     Returns:
         Final assistant response string.
@@ -102,11 +104,13 @@ def invoke_agent(
     from workshop_agent.facade import _invoke_agent_sync_or_async
 
     payload = {"messages": [{"role": "user", "content": query}]}
-    config = {
+    config: dict = {
         "configurable": {"thread_id": thread_id, "actor_id": actor_id},
         "metadata": {"actor_id": actor_id, "thread_id": thread_id},
         "recursion_limit": recursion_limit,
     }
+    if callbacks:
+        config["callbacks"] = callbacks
     result = _invoke_agent_sync_or_async(agent, payload, config)
     messages = result.get("messages", [])
     if not messages:
@@ -183,6 +187,32 @@ def _sse_generator(facade: Any, query: str, thread_id: str) -> Generator[str, No
     yield f"data: {json.dumps({'statusCode': 200, 'response': final, 'thread_id': thread_id})}\n\n"
 
 
+def _sse_resume_generator(
+    facade: Any,
+    thread_id: str,
+    decision: str,
+    edited_args: dict | None,
+) -> Generator[str, None, None]:
+    """SSE generator that bridges WorkshopAgent.resume_after_hitl() into SSE frames.
+
+    Args:
+        facade: WorkshopAgent instance.
+        thread_id: Session identifier of the interrupted thread.
+        decision: "approve" | "reject".
+        edited_args: Optional edited tool args.
+
+    Yields:
+        SSE-formatted data frames matching the normal-turn event shape.
+    """
+    try:
+        final = facade.resume_after_hitl(thread_id, decision=decision, edited_args=edited_args)
+    except Exception as exc:
+        yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+        return
+    yield f"data: {json.dumps({'type': 'final_answer', 'content': final})}\n\n"
+    yield f"data: {json.dumps({'statusCode': 200, 'response': final, 'thread_id': thread_id})}\n\n"
+
+
 def _register_agentcore_app() -> Any | None:
     """Register the BedrockAgentCoreApp entrypoint if the SDK is installed.
 
@@ -205,7 +235,6 @@ def _register_agentcore_app() -> Any | None:
             # SDK's isinstance(result, Response) check passes it straight through.
             from starlette.responses import StreamingResponse
 
-            query = event.get("prompt", "")
             thread_id = sanitize_id(
                 event.get("thread_id")
                 or event.get("session_id")
@@ -213,8 +242,17 @@ def _register_agentcore_app() -> Any | None:
                 or "default"
             )
             facade = _get_facade()
+            if event.get("action") == "resume":
+                gen = _sse_resume_generator(
+                    facade,
+                    thread_id,
+                    decision=event.get("decision", "approve"),
+                    edited_args=event.get("edited_args"),
+                )
+            else:
+                gen = _sse_generator(facade, event.get("prompt", ""), thread_id)
             return StreamingResponse(
-                _sse_generator(facade, query, thread_id),
+                gen,
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )

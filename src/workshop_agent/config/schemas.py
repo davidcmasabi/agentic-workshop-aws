@@ -173,9 +173,16 @@ class GuardrailsApplyConfig(BaseModel):
     """Per-user guardrail scope flags.
 
     apply_to: input | output | both — default is both (workshop-safe).
+    blocked_message: user-facing fallback when guardrail blocks content.
     """
 
     apply_to: str = Field(default="both")
+    blocked_message: str = Field(
+        default=(
+            "I'm sorry, but I can't help with that request. "
+            "Please rephrase your question or ask about a different topic."
+        )
+    )
 
     @field_validator("apply_to", mode="before")
     @classmethod

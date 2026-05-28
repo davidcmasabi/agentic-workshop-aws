@@ -121,16 +121,20 @@ async def _fetch_tools(server_configs: dict[str, dict]) -> list[Any]:
     Returns:
         Combined list of tools from all servers.
     """
-    try:
-        from langchain_mcp_adapters.client import MultiServerMCPClient
+    from langchain_mcp_adapters.client import MultiServerMCPClient
 
-        client = MultiServerMCPClient(server_configs)
-        tools = await client.get_tools()
-        logger.info("Loaded %d MCP tool(s) from %d server(s)", len(tools), len(server_configs))
-        return tools
-    except Exception as exc:
-        logger.error("MCP tool loading failed: %s", exc)
-        return []
+    # Per-server isolation: one bad server (bad URL, npm 404) must not hide all the others.
+    tools: list[Any] = []
+    for name, cfg in server_configs.items():
+        try:
+            client = MultiServerMCPClient({name: cfg})
+            server_tools = await client.get_tools()
+            tools.extend(server_tools)
+            logger.info("Loaded %d tool(s) from MCP server '%s'", len(server_tools), name)
+        except Exception as exc:
+            logger.warning("MCP server '%s' failed to load: %s", name, exc)
+    logger.info("Loaded %d MCP tool(s) total from %d server(s)", len(tools), len(server_configs))
+    return tools
 
 
 def load_mcp_tools_sync(

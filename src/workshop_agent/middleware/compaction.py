@@ -40,7 +40,9 @@ def _build_summarizer(region: str) -> Any:
     from botocore.config import Config
     from langchain.chat_models import init_chat_model
 
-    boto_config = Config(retries={"max_attempts": 3, "mode": "standard"})
+    boto_config = Config(
+        retries={"max_attempts": 3, "mode": "standard"}, max_pool_connections=50
+    )
     return init_chat_model(
         _SUMMARIZER_MODEL_ID,
         model_provider="bedrock_converse",

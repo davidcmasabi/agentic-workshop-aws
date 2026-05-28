@@ -83,6 +83,10 @@ def build_guardrail_middleware(
     guardrail_version: str = "DRAFT",
     region_name: str = "us-east-1",
     apply_to: str = "both",
+    blocked_message: str = (
+        "I'm sorry, but I can't help with that request. "
+        "Please rephrase your question or ask about a different topic."
+    ),
 ) -> Any | None:
     """Build a Bedrock guardrail middleware or None when no ID is configured.
 
@@ -91,6 +95,7 @@ def build_guardrail_middleware(
         guardrail_version: Guardrail version.
         region_name: AWS region.
         apply_to: "input" | "output" | "both" — which sides to check.
+        blocked_message: User-facing message when guardrail blocks content.
 
     Returns:
         AgentMiddleware subclass instance or None.
@@ -119,6 +124,7 @@ def build_guardrail_middleware(
                     guardrail_id=guardrail_id,
                     guardrail_version=guardrail_version,
                     region_name=region_name,
+                    fallback_message=blocked_message,
                 )
 
             @hook_config(can_jump_to=["end"])

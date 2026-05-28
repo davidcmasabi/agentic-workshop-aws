@@ -16,6 +16,7 @@ Usage (Python):
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
@@ -384,6 +385,48 @@ def _run_case_with_error_handling(
         }
 
 
+async def _process_all_cases_async(
+    dataset: list[dict],
+    criteria: list[dict],
+    judge_model_id: str,
+    agent_model_override: str | None = None,
+) -> list[dict]:
+    """Async core: run cases concurrently using asyncio + semaphore.
+
+    Both the agent ``invoke`` and the sync judge call are wrapped via
+    ``asyncio.to_thread`` inside ``_run_case_with_error_handling``, so we
+    schedule them as coroutines and cap concurrency with a semaphore.
+
+    Args:
+        dataset: List of case dicts from the dataset file.
+        criteria: Criteria list from judge.yaml.
+        judge_model_id: Model alias or Bedrock ID for the judge.
+        agent_model_override: Optional agent model alias override.
+
+    Returns:
+        List of per-case result dicts in dataset order.
+    """
+    agent = _build_agent(model_override=agent_model_override)
+    run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+
+    max_workers = int(os.environ.get("EVAL_MAX_WORKERS", "10"))
+    max_workers = max(1, min(max_workers, len(dataset))) if dataset else 1
+    semaphore = asyncio.Semaphore(max_workers)
+
+    async def _run_one(i: int, case: dict) -> dict:
+        case_id = str(case.get("id", f"case-{i}"))
+        thread_id = f"eval-{run_ts}-{case_id}"
+        async with semaphore:
+            logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
+            return await asyncio.to_thread(
+                _run_case_with_error_handling,
+                case, case_id, thread_id, agent, criteria, judge_model_id,
+            )
+
+    tasks = [_run_one(i, case) for i, case in enumerate(dataset)]
+    return await asyncio.gather(*tasks)
+
+
 def _process_all_cases(
     dataset: list[dict],
     criteria: list[dict],
@@ -392,44 +435,25 @@ def _process_all_cases(
 ) -> list[dict]:
     """Run every dataset case through the agent and then the judge.
 
-    Builds the WorkshopAgent once and reuses it across all cases to avoid
-    repeated construction overhead.
+    Sync wrapper around the asyncio-based implementation. Concurrency is
+    controlled by the ``EVAL_MAX_WORKERS`` env var (default: 10) and enforced
+    via an ``asyncio.Semaphore``. The per-case worker (sync agent + sync judge)
+    is dispatched onto a thread via ``asyncio.to_thread``.
 
     Args:
-        dataset: List of case dicts from the JSONL file.
+        dataset: List of case dicts from the dataset file.
         criteria: Criteria list from judge.yaml.
         judge_model_id: Model alias or Bedrock ID for the judge.
+        agent_model_override: Optional agent model alias override.
 
     Returns:
-        List of per-case result dicts.
+        List of per-case result dicts in dataset order.
     """
-    import concurrent.futures
-    import os
-
-    agent = _build_agent(model_override=agent_model_override)
-    run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-
-    max_workers = int(os.environ.get("EVAL_MAX_WORKERS", "4"))
-    max_workers = max(1, min(max_workers, len(dataset)))
-
-    indexed_cases = [
-        (i, str(case.get("id", f"case-{i}")), case) for i, case in enumerate(dataset)
-    ]
-    results: list[dict | None] = [None] * len(indexed_cases)
-
-    def _run(idx_case: tuple[int, str, dict]) -> tuple[int, dict]:
-        i, case_id, case = idx_case
-        thread_id = f"eval-{run_ts}-{case_id}"
-        logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
-        return i, _run_case_with_error_handling(
-            case, case_id, thread_id, agent, criteria, judge_model_id
+    return asyncio.run(
+        _process_all_cases_async(
+            dataset, criteria, judge_model_id, agent_model_override
         )
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        for i, result in pool.map(_run, indexed_cases):
-            results[i] = result
-
-    return [r for r in results if r is not None]
+    )
 
 
 # ---------------------------------------------------------------------------

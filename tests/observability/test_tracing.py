@@ -83,13 +83,15 @@ class TestSetupTracing:
         user = _make_user_config(langfuse_enabled=True)
         harness = _make_harness_config()
         mock_handler = MagicMock()
-        mock_callback_module = MagicMock()
-        mock_callback_module.CallbackHandler = MagicMock(return_value=mock_handler)
+        mock_langfuse_module = MagicMock()
+        mock_langchain_module = MagicMock()
+        mock_langchain_module.CallbackHandler = MagicMock(return_value=mock_handler)
+        mock_langfuse_module.Langfuse = MagicMock()
         with patch.dict(
             "sys.modules",
             {
-                "langfuse": MagicMock(callback=mock_callback_module),
-                "langfuse.callback": mock_callback_module,
+                "langfuse": mock_langfuse_module,
+                "langfuse.langchain": mock_langchain_module,
             },
         ):
             setup_tracing(env, user, harness)
@@ -102,17 +104,20 @@ class TestSetupTracing:
         user = _make_user_config(langfuse_enabled=True)
         harness = _make_harness_config(langfuse_host="https://custom.langfuse.io")
         mock_handler = MagicMock()
-        mock_callback_module = MagicMock()
-        mock_callback_module.CallbackHandler = MagicMock(return_value=mock_handler)
+        mock_langfuse_module = MagicMock()
+        mock_langchain_module = MagicMock()
+        mock_langchain_module.CallbackHandler = MagicMock(return_value=mock_handler)
+        mock_langfuse_module.Langfuse = MagicMock()
         with patch.dict(
             "sys.modules",
             {
-                "langfuse": MagicMock(callback=mock_callback_module),
-                "langfuse.callback": mock_callback_module,
+                "langfuse": mock_langfuse_module,
+                "langfuse.langchain": mock_langchain_module,
             },
         ):
             setup_tracing(env, user, harness)
-        mock_callback_module.CallbackHandler.assert_called_once_with(
+        # v3 SDK: keys+host go on the client init, not on the handler.
+        mock_langfuse_module.Langfuse.assert_called_once_with(
             public_key="pk-test",
             secret_key="sk-test",
             host="https://custom.langfuse.io",
@@ -125,7 +130,10 @@ class TestSetupTracing:
         )
         user = _make_user_config(langfuse_enabled=True)
         harness = _make_harness_config()
-        with patch.dict("sys.modules", {"langfuse": None, "langfuse.callback": None}):
+        with patch.dict(
+            "sys.modules",
+            {"langfuse": None, "langfuse.langchain": None},
+        ):
             setup_tracing(env, user, harness)
 
     def test_agentcore_tracing_status_logged(

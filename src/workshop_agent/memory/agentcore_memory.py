@@ -62,13 +62,32 @@ def _build_agentcore_saver(memory_id: str, region: str) -> Any:
 
 
 def _memory_client(region: str) -> Any:
-    """Build a MemoryClient. AgentCore SDK changed the kw arg name across versions."""
+    """Build a MemoryClient. AgentCore SDK changed the kw arg name across versions.
+
+    Also bumps the underlying boto3 client connection pool to 50 to avoid
+    ``Connection pool is full`` warnings during parallel evals / paginated reads.
+    """
+    import boto3
     from bedrock_agentcore.memory import MemoryClient
+    from botocore.config import Config
 
     try:
-        return MemoryClient(region_name=region)
+        client = MemoryClient(region_name=region)
     except TypeError:
-        return MemoryClient(region=region)
+        client = MemoryClient(region=region)
+
+    pool_config = Config(max_pool_connections=50, user_agent_extra="workshop-agent")
+    session = boto3.Session()
+    try:
+        client.gmdp_client = session.client(
+            "bedrock-agentcore", region_name=region, config=pool_config
+        )
+        client.gmcp_client = session.client(
+            "bedrock-agentcore-control", region_name=region, config=pool_config
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not override MemoryClient pool size: %s", exc)
+    return client
 
 
 def list_sessions(

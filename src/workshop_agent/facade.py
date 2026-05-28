@@ -331,22 +331,40 @@ class WorkshopAgent:
         )
 
     def get_history(self, thread_id: str) -> list[dict]:
-        """Return the event history for a specific session.
+        """Return the chat history for a session as ``{role, content}`` dicts.
 
-        Args:
-            thread_id: Session identifier.
-
-        Returns:
-            List of event dicts for the session.
+        Why this isn't ``list_events``: AgentCoreMemorySaver checkpoints state
+        as opaque ``blob`` payloads in AgentCore Memory, *not* as
+        ``conversational`` events. ``list_events`` therefore returns binary
+        blobs with no readable text. The correct path is ``agent.get_state``,
+        which goes through the checkpointer and deserialises the blob back
+        into LangChain message objects.
         """
-        from workshop_agent.memory.agentcore_memory import get_session_history
+        clean_thread_id = sanitize_id(thread_id)
+        actor_id = sanitize_id(self._user.user_name)
+        config = {
+            "configurable": {"thread_id": clean_thread_id, "actor_id": actor_id},
+            "metadata": {"actor_id": actor_id, "thread_id": clean_thread_id},
+        }
+        try:
+            state = self._agent.get_state(config)
+        except Exception as exc:
+            logger.error("get_history: get_state failed: %s", exc)
+            return []
 
-        return get_session_history(
-            self._user.aws.agentcore_memory_id,
-            thread_id,
-            self._harness.aws.region,
-            actor_id=sanitize_id(self._user.user_name),
-        )
+        messages = list(getattr(state, "values", {}).get("messages", []) or [])
+        history: list[dict] = []
+        for msg in messages:
+            text = _content_to_text(getattr(msg, "content", ""))
+            if not text or not text.strip():
+                continue
+            msg_type = getattr(msg, "type", "")
+            if msg_type in {"human", "user"}:
+                history.append({"role": "user", "content": text})
+            elif msg_type in {"ai", "assistant"}:
+                history.append({"role": "assistant", "content": text})
+            # tool / system messages intentionally skipped — chat-only history.
+        return history
 
     def registry(self) -> dict:
         """Return a dict with tools, mcps, and skills lists.

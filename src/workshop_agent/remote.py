@@ -54,10 +54,12 @@ class RemoteWorkshopAgent:
     def _get_client(self) -> Any:
         if self._client is None:
             import boto3
+            from botocore.config import Config
 
             self._client = boto3.client(
                 "bedrock-agentcore",
                 region_name=self._harness.aws.region,
+                config=Config(max_pool_connections=50),
             )
         return self._client
 

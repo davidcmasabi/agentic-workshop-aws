@@ -174,13 +174,61 @@ def _render_session_list(agent: object) -> None:
         )
         return
 
-    for session in sessions:
-        session_id = _extract_session_id(session)
+    enriched = sorted(
+        ((_extract_session_id(s), _extract_session_created(s)) for s in sessions),
+        key=lambda pair: pair[1] or "",
+        reverse=True,
+    )
+
+    for session_id, created in enriched:
         if not session_id:
             continue
-        label = session_id[:30] + ("..." if len(session_id) > 30 else "")
+        label = _format_session_label(session_id, created)
         if st.button(label, key=f"session_{session_id}", use_container_width=True):
             _switch_session(agent, session_id)
+
+
+def _format_session_label(session_id: str, created: str | None) -> str:
+    """Compose a human label for the sidebar session button.
+
+    Prefer the ``createdAt`` timestamp formatted as ``YYYY-MM-DD HH:MM`` so
+    sessions are scannable. Fall back to the raw session id when no timestamp
+    is available.
+    """
+    if not created:
+        short = session_id[:30] + ("..." if len(session_id) > 30 else "")
+        return short
+
+    pretty = _format_iso_timestamp(created)
+    suffix = session_id.split("-")[-1][:8]
+    return f"{pretty} · {suffix}"
+
+
+def _format_iso_timestamp(value: str) -> str:
+    """Render an ISO-8601 / datetime string as ``YYYY-MM-DD HH:MM`` (local)."""
+    from datetime import datetime
+
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return value[:16]
+
+
+def _extract_session_created(session: object) -> str | None:
+    """Pull a createdAt-style timestamp from a session summary, if present."""
+    if not isinstance(session, dict):
+        return None
+    raw = (
+        session.get("createdAt")
+        or session.get("created_at")
+        or session.get("CreatedAt")
+    )
+    if raw is None:
+        return None
+    if hasattr(raw, "isoformat"):
+        return raw.isoformat()
+    return str(raw)
 
 
 def _extract_session_id(session: object) -> str:
@@ -222,49 +270,16 @@ def _switch_session(agent: object, session_id: str) -> None:
 
 
 def _history_to_messages(history: list[dict]) -> list[dict]:
-    """Convert AgentCore history events to chat message dicts.
-
-    AgentCore returns each event as ``{"payload": [{"conversational":
-    {"role": "USER"|"ASSISTANT", "content": {"text": "..."}}}, ...], ...}``.
-    We flatten that into Streamlit's chat shape. Plain ``{role, content}``
-    dicts are also accepted for older payload formats.
-    """
-    messages: list[dict] = []
-    for event in history:
-        for role, text in _iter_event_turns(event):
-            if not text:
-                continue
-            normalized = "user" if role in {"user", "human", "USER"} else "assistant"
-            messages.append({"role": normalized, "content": text})
-    return messages
-
-
-def _iter_event_turns(event: dict) -> list[tuple[str, str]]:
-    """Yield (role, text) pairs from a single AgentCore event."""
-    turns: list[tuple[str, str]] = []
-
-    if not isinstance(event, dict):
-        return turns
-
-    payload = event.get("payload")
-    if isinstance(payload, list):
-        for block in payload:
-            if not isinstance(block, dict):
-                continue
-            conv = block.get("conversational") or block.get("Conversational")
-            if not isinstance(conv, dict):
-                continue
-            content = conv.get("content")
-            text = content.get("text", "") if isinstance(content, dict) else str(content or "")
-            turns.append((conv.get("role", ""), text))
-        if turns:
-            return turns
-
-    role = event.get("role") or event.get("type", "")
-    content = event.get("content", "")
-    if role:
-        turns.append((str(role), str(content)))
-    return turns
+    """Pass through {role, content} dicts produced by ``agent.get_history``."""
+    cleaned: list[dict] = []
+    for item in history or []:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant"} and content:
+            cleaned.append({"role": role, "content": str(content)})
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +448,7 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
     token_container = st.empty()
     full_response = ""
     tool_status: list[str] = []
+    paused_for_hitl = False
 
     try:
         for event in agent.stream(user_input, thread_id=thread_id):
@@ -458,6 +474,7 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
 
             elif event_type == "hitl_approval":
                 st.session_state.pending_hitl = event
+                paused_for_hitl = True
                 token_container.markdown(full_response or "_Waiting for your approval..._")
                 break
 
@@ -477,6 +494,11 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
         st.session_state.messages.append(
             {"role": "assistant", "content": f"I encountered an error: {exc}"}
         )
+        return
+
+    # Pausing for HITL is not "no answer" — don't pollute the chat with a
+    # fallback bubble that hides the approval card the user is about to act on.
+    if paused_for_hitl:
         return
 
     final = full_response.strip() or "I processed your request but have no text to show."
@@ -595,8 +617,10 @@ def _render_eval_summary(summary: dict) -> None:
 
     _render_criterion_scores(summary)
 
-    md_path = summary.get("markdown_report_path", "")
     json_path = summary.get("json_report_path", "")
+    md_path = summary.get("markdown_report_path", "")
+    _render_per_case_breakdown(json_path, threshold)
+
     if md_path and Path(md_path).exists():
         st.markdown("#### Full Report")
         with st.expander("View detailed results", expanded=False):
@@ -604,6 +628,44 @@ def _render_eval_summary(summary: dict) -> None:
 
     if json_path:
         st.caption("Reports saved to: `evals/reports/`")
+
+
+def _render_per_case_breakdown(json_path: str, threshold: float) -> None:
+    """Render a compact per-case score table directly under the summary.
+
+    Pulls the per-case results from the JSON report so we don't re-thread the
+    full ``results`` list through session_state. Each row shows the case id,
+    pass/fail badge, overall score, per-criterion scores, and the question.
+    """
+    if not json_path or not Path(json_path).exists():
+        return
+
+    try:
+        import json as _json
+
+        payload = _json.loads(Path(json_path).read_text(encoding="utf-8"))
+    except Exception:
+        return
+
+    results = payload.get("results") or []
+    if not results:
+        return
+
+    st.markdown("#### Scores by Case")
+    rows: list[dict] = []
+    for r in results:
+        criterion_scores = {s.get("criterion", "?"): s.get("score", 0) for s in r.get("scores", [])}
+        overall = float(r.get("overall_score", 0.0))
+        row = {
+            "Case": r.get("case_id", "?"),
+            "Pass": "✅" if overall >= threshold else "❌",
+            "Overall": f"{overall:.2f}",
+            **{name: score for name, score in criterion_scores.items()},
+            "Question": (r.get("question", "") or "")[:80],
+        }
+        rows.append(row)
+
+    st.dataframe(rows, hide_index=True, use_container_width=True)
 
 
 def _run_evaluation_and_store(

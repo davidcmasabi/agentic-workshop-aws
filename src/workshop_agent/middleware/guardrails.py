@@ -58,12 +58,17 @@ class BedrockGuardrailMiddleware:
     def _check_guardrail(self, text: str, source: str) -> bool:
         """Call apply_guardrail and return True if content was blocked.
 
+        Fails CLOSED on AccessDenied / ValidationException / endpoint errors —
+        a guardrail you can't reach is not "permissive by default". Misconfig
+        becomes a visible block instead of a silent pass-through.
+
         Args:
             text: Content to evaluate.
             source: "INPUT" or "OUTPUT".
 
         Returns:
-            True if guardrail intervened (blocked), False otherwise.
+            True if guardrail intervened OR misconfigured. False only when the
+            guardrail explicitly returned "NONE".
         """
         try:
             resp = self._get_client().apply_guardrail(
@@ -72,10 +77,24 @@ class BedrockGuardrailMiddleware:
                 source=source,
                 content=[{"text": {"text": text}}],
             )
-            return resp.get("action") == "GUARDRAIL_INTERVENED"
-        except Exception as exc:
-            logger.error("Guardrail check failed (%s): %s", source, exc)
+            action = resp.get("action", "")
+            if action == "GUARDRAIL_INTERVENED":
+                logger.info(
+                    "Guardrail INTERVENED (%s) — assessments=%s",
+                    source,
+                    [a.get("topicPolicy") or a.get("contentPolicy") for a in resp.get("assessments", [])],
+                )
+                return True
             return False
+        except Exception as exc:
+            # Fail closed: a guardrail check that errors out must NOT silently
+            # let the request through. Workshop-safe default.
+            logger.error(
+                "Guardrail check failed (%s) — failing CLOSED to avoid silent bypass: %s",
+                source,
+                exc,
+            )
+            return True
 
 
 def build_guardrail_middleware(

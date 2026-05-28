@@ -272,8 +272,19 @@ class WorkshopAgent:
         hitl = _detect_pending_interrupt(self._agent, config, clean_thread_id)
         if hitl:
             yield hitl
-        elif token_parts:
+            return
+
+        if token_parts:
             yield {"type": "final_answer", "content": "".join(token_parts)}
+            return
+
+        # No tokens streamed AND no HITL: that's the guardrail short-circuit
+        # path (jump_to="end" returns a fallback AIMessage) or the agent
+        # finishing with a non-streamed message. Pull the final assistant text
+        # from state so the UI shows the actual response instead of "no text".
+        recovered = _recover_final_text_from_state(self._agent, config)
+        if recovered:
+            yield {"type": "final_answer", "content": recovered}
 
     def resume_after_hitl(
         self,
@@ -309,7 +320,6 @@ class WorkshopAgent:
             "recursion_limit": self._harness.agent.recursion_limit,
         }
         resume_command = Command(resume={"decisions": [payload]})
-        _dedupe_orphan_tool_results(self._agent, config)
         result = _invoke_agent_sync_or_async(self._agent, resume_command, config)
         messages = result.get("messages", [])
         if not messages:
@@ -438,6 +448,31 @@ async def _drain_astream_events(
             event_queue.put(processed)
 
 
+def _recover_final_text_from_state(agent: Any, config: dict) -> str:
+    """Pull the last assistant text from state when streaming yielded nothing.
+
+    Covers two cases that legitimately produce zero stream events:
+    1. Guardrail middleware short-circuits with ``jump_to="end"`` and a
+       fallback ``AIMessage`` — never reaches the model so no token events.
+    2. Agent finishes with an already-materialised message (e.g. compaction
+       summary, cached response) that wasn't emitted as a stream chunk.
+    """
+    try:
+        state = agent.get_state(config)
+    except Exception as exc:
+        logger.debug("recover: get_state failed: %s", exc)
+        return ""
+
+    messages = list(getattr(state, "values", {}).get("messages", []) or [])
+    for msg in reversed(messages):
+        if getattr(msg, "type", "") not in {"ai", "assistant"}:
+            continue
+        text = _content_to_text(getattr(msg, "content", ""))
+        if text and text.strip():
+            return text
+    return ""
+
+
 def _invoke_agent_sync_or_async(agent: Any, payload: Any, config: dict) -> dict:
     """Invoke a LangGraph agent, falling back to ``ainvoke`` when needed.
 
@@ -468,76 +503,6 @@ def _invoke_agent_sync_or_async(agent: Any, payload: Any, config: dict) -> dict:
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(lambda: asyncio.run(agent.ainvoke(payload, config=config)))
         return future.result()
-
-
-def _dedupe_orphan_tool_results(agent: Any, config: dict) -> None:
-    """Strip the AgentCore checkpointer's placeholder ToolMessages before resume.
-
-    Why: ``langgraph_checkpoint_aws.agentcore.helpers.patch_orphan_tool_calls``
-    injects a ``ToolMessage(status="error", content="Tool call '...' was
-    interrupted before completion.")`` for every gated ``tool_use`` block that
-    HumanInTheLoopMiddleware paused. When the user approves and the middleware
-    actually runs the tool, it appends a *second* ToolMessage with the same
-    ``tool_call_id``. Bedrock Converse then rejects the message list with
-    ``ValidationException: ... duplicate Ids``.
-
-    Fix: identify the placeholders by status + marker text and remove them via
-    ``RemoveMessage`` (the only reducer-supported way to delete messages from
-    LangGraph state). After the remove, the middleware's fresh ToolMessage is
-    the sole result for that ``tool_call_id`` and Bedrock accepts the history.
-    """
-    try:
-        state = agent.get_state(config)
-    except Exception as exc:
-        logger.debug("dedupe: get_state failed, skipping: %s", exc)
-        return
-
-    messages = list(getattr(state, "values", {}).get("messages", []) or [])
-    if not messages:
-        return
-
-    placeholder_ids = _placeholder_message_ids(messages)
-    if not placeholder_ids:
-        return
-
-    try:
-        from langchain_core.messages import RemoveMessage
-    except ImportError:
-        logger.warning("dedupe: RemoveMessage unavailable; cannot strip placeholders")
-        return
-
-    removals = [RemoveMessage(id=msg_id) for msg_id in placeholder_ids]
-    logger.info(
-        "Removing %d AgentCore placeholder ToolMessage(s) before HITL resume: %s",
-        len(removals),
-        placeholder_ids,
-    )
-    try:
-        agent.update_state(config, {"messages": removals})
-    except Exception as exc:
-        logger.warning("dedupe: update_state failed: %s", exc)
-
-
-def _placeholder_message_ids(messages: list[Any]) -> list[str]:
-    """Return ids of ToolMessages injected by the AgentCore checkpointer.
-
-    Matches on the combination of ``status="error"`` and the fixed marker
-    substring the patch helper writes — both signals together so we never
-    delete a legitimate failed tool result.
-    """
-    marker = "was interrupted before completion"
-    ids: list[str] = []
-    for msg in messages:
-        if getattr(msg, "tool_call_id", None) is None:
-            continue
-        if getattr(msg, "status", None) != "error":
-            continue
-        content = getattr(msg, "content", "")
-        if isinstance(content, str) and marker in content:
-            msg_id = getattr(msg, "id", None)
-            if msg_id:
-                ids.append(msg_id)
-    return ids
 
 
 def _detect_pending_interrupt(

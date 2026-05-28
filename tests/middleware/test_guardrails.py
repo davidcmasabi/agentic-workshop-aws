@@ -41,7 +41,9 @@ class TestBedrockGuardrailMiddleware:
         result = middleware._check_guardrail("safe content", "INPUT")
         assert result is False
 
-    def test_check_guardrail_exception_returns_false(self) -> None:
+    def test_check_guardrail_exception_fails_closed(self) -> None:
+        # New behavior: fail closed so a misconfigured guardrail blocks rather
+        # than silently letting requests through.
         middleware = BedrockGuardrailMiddleware(
             guardrail_id="test-id",
             region_name="us-east-1",
@@ -50,7 +52,7 @@ class TestBedrockGuardrailMiddleware:
         mock_client.apply_guardrail.side_effect = RuntimeError("network error")
         middleware._client = mock_client
         result = middleware._check_guardrail("content", "INPUT")
-        assert result is False
+        assert result is True
 
     def test_get_client_lazy(self) -> None:
         middleware = BedrockGuardrailMiddleware(

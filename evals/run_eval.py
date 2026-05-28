@@ -465,6 +465,7 @@ def run_evaluation(
     judge_config_path: str = "configs/eval/judge.yaml",
     agent_model_override: str | None = None,
     judge_model_override: str | None = None,
+    dataset_override: str | None = None,
 ) -> dict:
     """Run the full LLM-as-judge evaluation pipeline.
 
@@ -491,7 +492,8 @@ def run_evaluation(
     )
 
     criteria = [c.model_dump() for c in judge_config.criteria]
-    dataset = _load_dataset(judge_config.dataset)
+    effective_dataset_path = dataset_override or judge_config.dataset
+    dataset = _load_dataset(effective_dataset_path)
 
     report_dir = _REPO_ROOT / "evals" / "reports"
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -524,6 +526,7 @@ def run_evaluation(
     summary["markdown_report_path"] = str(md_path)
     summary["agent_model"] = agent_model_override or "(user config default)"
     summary["judge_model"] = effective_judge_model
+    summary["dataset"] = effective_dataset_path
     summary["mode"] = "local"
 
     verdict = "PASSED" if summary["passed"] else "FAILED"

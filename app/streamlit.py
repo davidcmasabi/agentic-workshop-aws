@@ -141,7 +141,7 @@ def _render_session_panel(agent: object) -> None:
 
     st.sidebar.markdown("### Your Conversations")
 
-    if st.sidebar.button("Start a new conversation", use_container_width=True):
+    if st.sidebar.button("Start a new conversation", width="stretch"):
         st.session_state.thread_id = f"session-{uuid.uuid4().hex[:8]}"
         st.session_state.messages = []
         st.session_state.pending_hitl = None
@@ -184,7 +184,7 @@ def _render_session_list(agent: object) -> None:
         if not session_id:
             continue
         label = _format_session_label(session_id, created)
-        if st.button(label, key=f"session_{session_id}", use_container_width=True):
+        if st.button(label, key=f"session_{session_id}", width="stretch"):
             _switch_session(agent, session_id)
 
 
@@ -402,10 +402,10 @@ def _render_hitl_widget(agent: object) -> None:
 
         col_approve, col_reject = st.columns(2)
         with col_approve:
-            if st.button("Approve — go ahead", type="primary", use_container_width=True):
+            if st.button("Approve — go ahead", type="primary", width="stretch"):
                 _handle_hitl_decision(agent, thread_id, "approve")
         with col_reject:
-            if st.button("Reject — cancel this action", type="secondary", use_container_width=True):
+            if st.button("Reject — cancel this action", type="secondary", width="stretch"):
                 _handle_hitl_decision(agent, thread_id, "reject")
 
 
@@ -501,7 +501,18 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
     if paused_for_hitl:
         return
 
-    final = full_response.strip() or "I processed your request but have no text to show."
+    if full_response.strip():
+        final = full_response
+    elif tool_status:
+        final = (
+            "The agent ran some tools but produced no text response. "
+            "Open AgentCore Observability or the terminal logs for tool output."
+        )
+    else:
+        final = (
+            "No response from the agent. This usually means a guardrail blocked "
+            "the request, or the model returned an empty answer — try rephrasing."
+        )
     token_container.markdown(final)
     st.session_state.messages.append({"role": "assistant", "content": final})
 
@@ -611,8 +622,11 @@ def _render_eval_summary(summary: dict) -> None:
     agent_model = summary.get("agent_model", "(unknown)")
     judge_model = summary.get("judge_model", "(unknown)")
     mode = summary.get("mode", "local")
+    dataset = summary.get("dataset", "")
+    dataset_short = Path(dataset).name if dataset else "(default)"
     st.caption(
-        f"Tested: `{agent_model}` · Judge: `{judge_model}` · Mode: `{mode}`"
+        f"Tested: `{agent_model}` · Judge: `{judge_model}` · "
+        f"Dataset: `{dataset_short}` · Mode: `{mode}`"
     )
 
     _render_criterion_scores(summary)
@@ -665,18 +679,20 @@ def _render_per_case_breakdown(json_path: str, threshold: float) -> None:
         }
         rows.append(row)
 
-    st.dataframe(rows, hide_index=True, use_container_width=True)
+    st.dataframe(rows, hide_index=True, width="stretch")
 
 
 def _run_evaluation_and_store(
     agent_model_override: str | None,
     judge_model_override: str | None,
+    dataset_override: str | None,
 ) -> None:
     """Run the evaluation and store the result in session state.
 
     Args:
         agent_model_override: Model alias to test, or None for user-config default.
         judge_model_override: Model alias for the judge, or None for judge.yaml default.
+        dataset_override: Path to a dataset YAML, or None for judge.yaml's default.
     """
     sys.path.insert(0, str(_REPO_ROOT))
     from evals.run_eval import run_evaluation
@@ -685,6 +701,7 @@ def _run_evaluation_and_store(
         summary = run_evaluation(
             agent_model_override=agent_model_override,
             judge_model_override=judge_model_override,
+            dataset_override=dataset_override,
         )
         st.session_state.eval_summary = summary
     except Exception as exc:
@@ -734,23 +751,59 @@ def _render_eval_model_pickers() -> tuple[str, str]:
     return agent_model, judge_model
 
 
+def _render_eval_dataset_picker() -> str | None:
+    """Render a dataset picker listing every YAML file under evals/datasets/.
+
+    Returns the chosen dataset path (relative to repo root) or ``None`` to fall
+    back to whatever ``configs/eval/judge.yaml`` references.
+    """
+    datasets_dir = _REPO_ROOT / "evals" / "datasets"
+    options: list[str] = []
+    if datasets_dir.is_dir():
+        for path in sorted(datasets_dir.glob("*.yaml")):
+            options.append(str(path.relative_to(_REPO_ROOT)))
+
+    if not options:
+        st.caption("No datasets found under `evals/datasets/`.")
+        return None
+
+    label_for_default = "(use judge.yaml default)"
+    choices = [label_for_default, *options]
+
+    chosen = st.selectbox(
+        "Question set",
+        options=choices,
+        index=0,
+        key="eval_dataset_picker",
+        help=(
+            "Which dataset of test questions to ask the agent. Each YAML file "
+            "is a list of cases (`id`, `input`, `expected`). Drop your own "
+            "files under `evals/datasets/` to add them here."
+        ),
+    )
+    return None if chosen == label_for_default else chosen
+
+
 def _render_eval_tab() -> None:
     """Render the evaluation tab with model pickers, run button, and results."""
     st.markdown("## Check How Well the Agent Is Doing")
     st.markdown(
         "This evaluation tests the **local** agent (in this Streamlit process — "
-        "not the deployed AgentCore Runtime) on the questions in "
-        "`configs/eval/judge.yaml`, then asks an LLM judge to score every answer "
-        "1–5 on each criterion. Pick which model is *being tested* and which "
-        "model *plays the judge* below."
+        "not the deployed AgentCore Runtime). The *judge config* "
+        "`configs/eval/judge.yaml` defines the **rubric** (criteria + pass "
+        "threshold) and points at a **dataset** file under `evals/datasets/` — "
+        "that dataset holds the actual test questions. Pick a dataset, the "
+        "model under test, and the judge model below."
     )
 
     agent_model, judge_model = _render_eval_model_pickers()
+    dataset_path = _render_eval_dataset_picker()
 
+    dataset_short = Path(dataset_path).name if dataset_path else "judge.yaml default"
     st.caption(
         f"➡️  Will test **{_MODEL_LABELS.get(agent_model, agent_model)}**, "
         f"judged by **{_MODEL_LABELS.get(judge_model, judge_model)}**, "
-        "running locally."
+        f"on questions from `{dataset_short}`, running locally."
     )
 
     col_run, col_clear = st.columns([2, 1])
@@ -759,10 +812,10 @@ def _render_eval_tab() -> None:
             "Run evaluation",
             type="primary",
             disabled=st.session_state.eval_running,
-            use_container_width=True,
+            width="stretch",
         )
     with col_clear:
-        if st.button("Clear results", use_container_width=True):
+        if st.button("Clear results", width="stretch"):
             st.session_state.eval_summary = None
             st.rerun()
 
@@ -773,7 +826,7 @@ def _render_eval_tab() -> None:
             "Running evaluation — this may take a minute or two while the agent "
             "answers each question and the grader scores each response..."
         ):
-            _run_evaluation_and_store(agent_model, judge_model)
+            _run_evaluation_and_store(agent_model, judge_model, dataset_path)
         st.rerun()
 
     summary = st.session_state.eval_summary

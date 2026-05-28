@@ -1,0 +1,54 @@
+diff --git a/src/workshop_agent/config/schemas.py b/src/workshop_agent/config/schemas.py
+index a16b33c..9cab386 100644
+--- a/src/workshop_agent/config/schemas.py
++++ b/src/workshop_agent/config/schemas.py
+@@ -198,6 +198,41 @@ class ObservabilityConfig(BaseModel):
+     langfuse: LangfuseConfig = Field(default_factory=LangfuseConfig)
+ 
+ 
++class LongTermMemoryConfig(BaseModel):
++    """AgentCore long-term memory settings.
++
++    Long-term memory extracts durable records (preferences, facts, summaries)
++    from short-term session events and lets the agent recall them across
++    sessions. Backed by AgentCore Memory strategies on the existing memory
++    resource — short-term sessions remain unchanged.
++    """
++
++    enabled: bool = Field(
++        default=False,
++        description="Provision AgentCore memory strategies and expose remember/recall tools.",
++    )
++    strategies: list[str] = Field(
++        default_factory=lambda: ["user_preference", "semantic", "summary"],
++        description="Built-in strategies to attach: user_preference, semantic, summary.",
++    )
++    namespace_prefix: str = Field(
++        default="",
++        description="Namespace prefix for long-term records. Defaults to the user_name.",
++    )
++    top_k: int = Field(
++        default=3,
++        ge=1,
++        le=20,
++        description="Max records returned per recall_memory call.",
++    )
++
++
++class MemoryConfig(BaseModel):
++    """Per-user memory configuration."""
++
++    long_term: LongTermMemoryConfig = Field(default_factory=LongTermMemoryConfig)
++
++
+ class UserConfig(BaseModel):
+     """Loaded from configs/users/<user>.yaml."""
+ 
+@@ -210,6 +245,7 @@ class UserConfig(BaseModel):
+     mcp_servers: list[str] = Field(default_factory=list)
+     skills_enabled: bool = Field(default=True)
+     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
++    memory: MemoryConfig = Field(default_factory=MemoryConfig)
+ 
+ 
+ # ---------------------------------------------------------------------------

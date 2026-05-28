@@ -72,3 +72,8 @@ Thumbs.db
 
 # ---- Claude local overrides ----
 .claude/settings.local.json
+
+# ---- Local scratch / test scripts ----
+test_agentcore.py
+
+claude_docs/plans

@@ -41,6 +41,30 @@ RUN opentelemetry-bootstrap -a install
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
 
+# --- OTEL / ADOT configuration -------------------------------------------------
+# AgentCore Observability looks for these env vars to decide whether ADOT auto
+# instrumentation is "fully wired". Without them, runtime logs show
+# `OTEL service detected: False` and model-call spans (Bedrock Converse) are
+# never exported, so the Observability tab shows latency but zero token counts
+# and no model spans.
+#
+# - DISTRO / CONFIGURATOR: tell OTEL to use the AWS distro shipped via
+#   aws-opentelemetry-distro (already pinned in pyproject.toml).
+# - SERVICE_NAME / RESOURCE_ATTRIBUTES: required so spans are tagged.
+# - TRACES_EXPORTER + OTLP_PROTOCOL: AgentCore's collector accepts OTLP HTTP.
+# - GENAI_CAPTURE_MESSAGE_CONTENT: surface prompts/responses on model spans.
+# - AGENT_OBSERVABILITY_ENABLED: AgentCore-side feature flag.
+ENV OTEL_PYTHON_DISTRO=aws_distro
+ENV OTEL_PYTHON_CONFIGURATOR=aws_configurator
+ENV OTEL_SERVICE_NAME=workshop-agent
+ENV OTEL_RESOURCE_ATTRIBUTES=service.name=workshop-agent,service.namespace=workshop
+ENV OTEL_TRACES_EXPORTER=otlp
+ENV OTEL_METRICS_EXPORTER=otlp
+ENV OTEL_LOGS_EXPORTER=otlp
+ENV OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+ENV OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true
+ENV AGENT_OBSERVABILITY_ENABLED=true
+
 # AgentCore Runtime communicates with the container on port 8080.
 EXPOSE 8080
 

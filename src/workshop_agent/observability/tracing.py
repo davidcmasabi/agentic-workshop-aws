@@ -71,17 +71,26 @@ def _setup_langfuse(env_config: AgentConfig, harness_config: HarnessConfig) -> N
 
     langfuse_host = harness_config.observability.langfuse.host
     try:
-        from langfuse.callback import CallbackHandler
+        # Langfuse v3 SDK — required for LangChain 1.x compatibility.
+        # The v2 path ``from langfuse.callback import CallbackHandler`` imports
+        # ``langchain.callbacks.base`` which was removed in LangChain 1.x.
+        from langfuse import Langfuse
+        from langfuse.langchain import CallbackHandler
 
-        handler = CallbackHandler(
+        Langfuse(
             public_key=env_config.langfuse_public_key,
             secret_key=env_config.langfuse_secret_key,
             host=langfuse_host,
         )
+        handler = CallbackHandler()
         _register_langfuse_callback(handler)
         logger.info("Langfuse tracing enabled (host=%s)", langfuse_host)
-    except ImportError:
-        logger.warning("langfuse package not installed; skipping Langfuse setup.")
+    except ImportError as exc:
+        logger.warning(
+            "Langfuse v3 SDK not available (%s); skipping Langfuse setup. "
+            "Run `uv sync` to install the pinned version.",
+            exc,
+        )
     except Exception as exc:
         logger.error("Langfuse setup failed: %s", exc)
 

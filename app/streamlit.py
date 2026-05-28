@@ -117,6 +117,8 @@ def _init_session_state() -> None:
         "pending_hitl": None,
         "eval_summary": None,
         "eval_running": False,
+        "eval_agent_model": None,
+        "eval_judge_model": "sonnet-4.6",
         "active_tab": "Chat",
     }
     for key, value in defaults.items():
@@ -277,6 +279,10 @@ def _render_model_picker() -> str:
         Selected model alias string.
     """
     st.sidebar.markdown("### Model")
+    st.sidebar.caption(
+        "Powers the Chat tab — and the default 'Model under test' on the "
+        "Evaluate tab. You can override the judge separately there."
+    )
     selected = st.sidebar.radio(
         "Choose the AI model:",
         options=_MODEL_OPTIONS,
@@ -580,6 +586,13 @@ def _render_eval_summary(summary: dict) -> None:
     col2.metric("Questions Tested", total)
     col3.metric("Time Taken", f"{elapsed:.0f}s")
 
+    agent_model = summary.get("agent_model", "(unknown)")
+    judge_model = summary.get("judge_model", "(unknown)")
+    mode = summary.get("mode", "local")
+    st.caption(
+        f"Tested: `{agent_model}` · Judge: `{judge_model}` · Mode: `{mode}`"
+    )
+
     _render_criterion_scores(summary)
 
     md_path = summary.get("markdown_report_path", "")
@@ -616,6 +629,47 @@ def _run_evaluation_and_store(
         st.session_state.eval_summary = {"error": str(exc)}
     finally:
         st.session_state.eval_running = False
+
+
+def _render_eval_model_pickers() -> tuple[str, str]:
+    """Render the agent + judge model pickers for the evaluation tab.
+
+    Defaults the agent-model picker to whatever the chat sidebar currently has
+    selected, so flipping the sidebar radio also flips what gets evaluated.
+    Returns the chosen aliases.
+    """
+    if st.session_state.eval_agent_model is None:
+        st.session_state.eval_agent_model = st.session_state.selected_model
+
+    col_agent, col_judge = st.columns(2)
+    with col_agent:
+        agent_model = st.selectbox(
+            "Model under test",
+            options=_MODEL_OPTIONS,
+            format_func=lambda k: _MODEL_LABELS.get(k, k),
+            index=_MODEL_OPTIONS.index(st.session_state.eval_agent_model),
+            key="eval_agent_model_picker",
+            help=(
+                "Which agent model the questions are answered by. "
+                "Defaults to whatever you picked in the Chat sidebar."
+            ),
+        )
+    with col_judge:
+        judge_model = st.selectbox(
+            "Judge model",
+            options=_MODEL_OPTIONS,
+            format_func=lambda k: _MODEL_LABELS.get(k, k),
+            index=_MODEL_OPTIONS.index(st.session_state.eval_judge_model),
+            key="eval_judge_model_picker",
+            help=(
+                "Which model scores the answers. Typically use a *stronger* "
+                "model than the one under test (e.g. Sonnet judging Haiku)."
+            ),
+        )
+
+    st.session_state.eval_agent_model = agent_model
+    st.session_state.eval_judge_model = judge_model
+    return agent_model, judge_model
 
 
 def _render_eval_tab() -> None:

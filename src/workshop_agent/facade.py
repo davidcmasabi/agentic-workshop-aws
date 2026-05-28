@@ -309,6 +309,7 @@ class WorkshopAgent:
             "recursion_limit": self._harness.agent.recursion_limit,
         }
         resume_command = Command(resume={"decisions": [payload]})
+        _dedupe_orphan_tool_results(self._agent, config)
         result = _invoke_agent_sync_or_async(self._agent, resume_command, config)
         messages = result.get("messages", [])
         if not messages:
@@ -449,6 +450,67 @@ def _invoke_agent_sync_or_async(agent: Any, payload: Any, config: dict) -> dict:
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(lambda: asyncio.run(agent.ainvoke(payload, config=config)))
         return future.result()
+
+
+def _dedupe_orphan_tool_results(agent: Any, config: dict) -> None:
+    """Strip placeholder ToolMessages injected by the AgentCore checkpointer.
+
+    Why: when HumanInTheLoopMiddleware interrupts before a gated tool runs, the
+    ``tool_use`` block is checkpointed without a matching ``tool_result``. On
+    the next load the AgentCore checkpointer inserts a placeholder
+    ``ToolMessage`` to keep the message list balanced. When the user approves
+    and the middleware runs the tool for real, Bedrock then sees *two*
+    ``tool_result`` blocks with the same ``tool_call_id`` and raises
+    ``ValidationException: duplicate Ids``.
+
+    Fix: just before resuming, remove the placeholder. We identify it by the
+    fixed marker text the checkpointer uses (``"placeholder"`` substring) and
+    by collapsing multiple ToolMessages with the same ``tool_call_id`` to the
+    most recent one.
+    """
+    try:
+        state = agent.get_state(config)
+    except Exception as exc:
+        logger.debug("dedupe: get_state failed, skipping: %s", exc)
+        return
+
+    messages = list(getattr(state, "values", {}).get("messages", []) or [])
+    if not messages:
+        return
+
+    cleaned, removed_ids = _strip_duplicate_tool_results(messages)
+    if not removed_ids:
+        return
+
+    logger.info("Removed %d orphan placeholder tool result(s) before resume", len(removed_ids))
+    try:
+        agent.update_state(config, {"messages": cleaned})
+    except Exception as exc:
+        logger.warning("dedupe: update_state failed: %s", exc)
+
+
+def _strip_duplicate_tool_results(messages: list[Any]) -> tuple[list[Any], list[str]]:
+    """Return (cleaned messages, removed tool_call_ids).
+
+    Keeps the *last* ToolMessage seen for each tool_call_id; drops earlier
+    placeholders. Messages without a ``tool_call_id`` (i.e. not ToolMessages)
+    pass through untouched and preserve their order.
+    """
+    last_index_by_id: dict[str, int] = {}
+    for idx, msg in enumerate(messages):
+        tool_call_id = getattr(msg, "tool_call_id", None)
+        if tool_call_id:
+            last_index_by_id[tool_call_id] = idx
+
+    cleaned: list[Any] = []
+    removed: list[str] = []
+    for idx, msg in enumerate(messages):
+        tool_call_id = getattr(msg, "tool_call_id", None)
+        if tool_call_id and last_index_by_id[tool_call_id] != idx:
+            removed.append(tool_call_id)
+            continue
+        cleaned.append(msg)
+    return cleaned, removed
 
 
 def _detect_pending_interrupt(

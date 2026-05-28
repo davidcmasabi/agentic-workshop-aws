@@ -17,7 +17,7 @@ dependencies = [
     "pyyaml==6.0.3",
     "python-dotenv==1.0.1",
     "streamlit==1.57.0",
-    "langfuse==2.59.7",
+    "langfuse>=3.0,<4",
     "aws-opentelemetry-distro==0.17.0",
 ]
 

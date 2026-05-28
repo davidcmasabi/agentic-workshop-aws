@@ -228,11 +228,20 @@ AWS Console → **Bedrock AgentCore → Runtimes** → select `awsworkshop_<you>
 Edit [`configs/eval/judge.yaml`](configs/eval/judge.yaml) — describe, in plain
 English, what a *good* answer looks like. Then run it:
 
-- **In the UI:** open the **Evaluate** tab → *Run evaluation*.
+- **In the UI:** open the **Evaluate** tab → pick the model under test, pick a
+  judge model (typically a stronger one) → *Run evaluation*. The picker
+  defaults to whatever the Chat sidebar has selected, so swapping the sidebar
+  also swaps what gets graded.
 - **In the terminal:** `uv run python evals/run_eval.py`
+  Override the models via CLI flags if you want: e.g. judge with Sonnet 4.6
+  while testing Haiku — `EVAL_MAX_WORKERS=4 uv run python evals/run_eval.py`
+  (model overrides via the UI; CLI uses `judge.yaml` + your user config).
 
+The evaluation always runs against the **local** in-process agent (not the
+deployed AgentCore Runtime), so you can iterate fast without redeploying.
 You get per-criterion scores (1–5), a pass/fail verdict against your threshold,
-and a readable report saved in `evals/reports/`.
+and a readable report saved in `evals/reports/`. Cases run in parallel
+(`EVAL_MAX_WORKERS`, default 4) — lower it if Bedrock throttles you.
 
 ## Step 10 — Observability
 

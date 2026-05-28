@@ -325,15 +325,20 @@ def _judge_single_case(
     }
 
 
-def _build_agent() -> Any:
+def _build_agent(model_override: str | None = None) -> Any:
     """Build and return a WorkshopAgent instance for evaluation.
+
+    Args:
+        model_override: Optional model alias (haiku | nova-lite | sonnet-4.6)
+            that overrides the configured ``model_alias`` in user yaml. ``None``
+            falls back to the configured model.
 
     Returns:
         Ready-to-use WorkshopAgent instance.
     """
     from workshop_agent import WorkshopAgent
 
-    return WorkshopAgent.from_env()
+    return WorkshopAgent.from_env(model_override=model_override or None)
 
 
 def _run_case_with_error_handling(
@@ -383,6 +388,7 @@ def _process_all_cases(
     dataset: list[dict],
     criteria: list[dict],
     judge_model_id: str,
+    agent_model_override: str | None = None,
 ) -> list[dict]:
     """Run every dataset case through the agent and then the judge.
 
@@ -397,20 +403,33 @@ def _process_all_cases(
     Returns:
         List of per-case result dicts.
     """
-    agent = _build_agent()
-    results = []
+    import concurrent.futures
+    import os
+
+    agent = _build_agent(model_override=agent_model_override)
     run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
 
-    for i, case in enumerate(dataset):
-        case_id = str(case.get("id", f"case-{i}"))
+    max_workers = int(os.environ.get("EVAL_MAX_WORKERS", "4"))
+    max_workers = max(1, min(max_workers, len(dataset)))
+
+    indexed_cases = [
+        (i, str(case.get("id", f"case-{i}")), case) for i, case in enumerate(dataset)
+    ]
+    results: list[dict | None] = [None] * len(indexed_cases)
+
+    def _run(idx_case: tuple[int, str, dict]) -> tuple[int, dict]:
+        i, case_id, case = idx_case
         thread_id = f"eval-{run_ts}-{case_id}"
         logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
-        result = _run_case_with_error_handling(
+        return i, _run_case_with_error_handling(
             case, case_id, thread_id, agent, criteria, judge_model_id
         )
-        results.append(result)
 
-    return results
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for i, result in pool.map(_run, indexed_cases):
+            results[i] = result
+
+    return [r for r in results if r is not None]
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +439,8 @@ def _process_all_cases(
 
 def run_evaluation(
     judge_config_path: str = "configs/eval/judge.yaml",
+    agent_model_override: str | None = None,
+    judge_model_override: str | None = None,
 ) -> dict:
     """Run the full LLM-as-judge evaluation pipeline.
 
@@ -453,8 +474,20 @@ def run_evaluation(
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     criterion_names = [c["name"] for c in criteria]
 
+    effective_judge_model = judge_model_override or judge_config.judge_model
+    logger.info(
+        "Eval models: agent=%s judge=%s",
+        agent_model_override or "(from user config)",
+        effective_judge_model,
+    )
+
     start = time.monotonic()
-    results = _process_all_cases(dataset, criteria, judge_config.judge_model)
+    results = _process_all_cases(
+        dataset,
+        criteria,
+        effective_judge_model,
+        agent_model_override=agent_model_override,
+    )
     elapsed = time.monotonic() - start
 
     criterion_averages = _aggregate_criterion_scores(results, criterion_names)
@@ -465,6 +498,9 @@ def run_evaluation(
 
     summary["json_report_path"] = str(json_path)
     summary["markdown_report_path"] = str(md_path)
+    summary["agent_model"] = agent_model_override or "(user config default)"
+    summary["judge_model"] = effective_judge_model
+    summary["mode"] = "local"
 
     verdict = "PASSED" if summary["passed"] else "FAILED"
     logger.info(

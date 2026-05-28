@@ -162,18 +162,35 @@ def _extract_criterion_scores(
 def _build_judge_llm(judge_model_id: str) -> Any:
     """Build the judge LLM from the given model alias or ID.
 
-    Separated from judge_case so tests can patch this function without
-    needing live AWS credentials.
+    Resolves friendly aliases (``haiku`` / ``nova-lite`` / ``sonnet-4.6``) via
+    the same map the agent uses, and pulls the region from ``AWS_REGION`` (or
+    ``AWS_DEFAULT_REGION``) so the judge works in the same environments as the
+    agent.
 
     Args:
-        judge_model_id: Bedrock model alias (haiku | nova-lite | sonnet-4.6) or raw ID.
+        judge_model_id: Bedrock model alias or raw model ID.
 
     Returns:
         LangChain chat model instance.
     """
+    import os
+
     from langchain.chat_models import init_chat_model
 
-    return init_chat_model(judge_model_id, model_provider="bedrock_converse", temperature=0)
+    from workshop_agent.core.models import resolve_model_id
+
+    model_id = resolve_model_id(judge_model_id)
+    region = (
+        os.environ.get("AWS_REGION")
+        or os.environ.get("AWS_DEFAULT_REGION")
+        or "us-east-1"
+    )
+    return init_chat_model(
+        model_id,
+        model_provider="bedrock_converse",
+        temperature=0,
+        region_name=region,
+    )
 
 
 # ---------------------------------------------------------------------------

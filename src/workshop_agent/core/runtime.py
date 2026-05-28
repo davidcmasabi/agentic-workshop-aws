@@ -99,14 +99,15 @@ def invoke_agent(
     thread_id = sanitize_id(thread_id)
     actor_id = sanitize_id(actor_id)
 
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": query}]},
-        config={
-            "configurable": {"thread_id": thread_id, "actor_id": actor_id},
-            "metadata": {"actor_id": actor_id, "thread_id": thread_id},
-            "recursion_limit": recursion_limit,
-        },
-    )
+    from workshop_agent.facade import _invoke_agent_sync_or_async
+
+    payload = {"messages": [{"role": "user", "content": query}]}
+    config = {
+        "configurable": {"thread_id": thread_id, "actor_id": actor_id},
+        "metadata": {"actor_id": actor_id, "thread_id": thread_id},
+        "recursion_limit": recursion_limit,
+    }
+    result = _invoke_agent_sync_or_async(agent, payload, config)
     messages = result.get("messages", [])
     if not messages:
         return "No response generated."

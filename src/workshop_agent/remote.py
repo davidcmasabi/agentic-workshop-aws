@@ -68,14 +68,16 @@ class RemoteWorkshopAgent:
     ) -> Generator[dict, None, None]:
         try:
             actor_id = sanitize_id(self._user.user_name)
+            clean_thread_id = sanitize_id(thread_id)
+            runtime_session_id = _pad_runtime_session_id(clean_thread_id)
             payload = json.dumps(
-                {"prompt": message, "thread_id": sanitize_id(thread_id), "actor_id": actor_id}
+                {"prompt": message, "thread_id": clean_thread_id, "actor_id": actor_id}
             ).encode("utf-8")
 
             client = self._get_client()
             resp = client.invoke_agent_runtime(
                 agentRuntimeArn=self._user.aws.runtime_arn,
-                runtimeSessionId=sanitize_id(thread_id),
+                runtimeSessionId=runtime_session_id,
                 payload=payload,
                 contentType="application/json",
                 accept="text/event-stream",
@@ -87,14 +89,16 @@ class RemoteWorkshopAgent:
 
     def invoke(self, message: str, thread_id: str = "default") -> str:
         actor_id = sanitize_id(self._user.user_name)
+        clean_thread_id = sanitize_id(thread_id)
+        runtime_session_id = _pad_runtime_session_id(clean_thread_id)
         payload = json.dumps(
-            {"prompt": message, "thread_id": sanitize_id(thread_id), "actor_id": actor_id}
+            {"prompt": message, "thread_id": clean_thread_id, "actor_id": actor_id}
         ).encode("utf-8")
 
         client = self._get_client()
         resp = client.invoke_agent_runtime(
             agentRuntimeArn=self._user.aws.runtime_arn,
-            runtimeSessionId=sanitize_id(thread_id),
+            runtimeSessionId=runtime_session_id,
             payload=payload,
             contentType="application/json",
             accept="text/event-stream",
@@ -137,6 +141,23 @@ class RemoteWorkshopAgent:
             "HITL approval is not bridged through the remote runtime in this "
             "workshop scaffold. Use the local mode for HITL flows."
         )
+
+
+def _pad_runtime_session_id(thread_id: str, min_len: int = 33) -> str:
+    """Pad a short thread id up to AgentCore Runtime's 33-char minimum.
+
+    AgentCore's ``runtimeSessionId`` parameter is rejected when shorter than
+    33 characters. We append a stable, sha256-derived suffix so the same
+    ``thread_id`` always maps to the same ``runtimeSessionId`` — preserving
+    session continuity across reruns.
+    """
+    if len(thread_id) >= min_len:
+        return thread_id
+    import hashlib
+
+    digest = hashlib.sha256(thread_id.encode("utf-8")).hexdigest()
+    needed = min_len - len(thread_id) - 1
+    return f"{thread_id}-{digest[:needed]}"
 
 
 def _stream_sse_events(body: Any) -> Generator[dict, None, None]:

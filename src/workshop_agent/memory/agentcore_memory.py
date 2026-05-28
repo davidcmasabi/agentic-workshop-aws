@@ -96,11 +96,28 @@ def list_sessions(
         return []
     try:
         client = _memory_client(region)
-        sessions = client.list_sessions(memory_id=memory_id, actor_id=actor_id)
-        return list(sessions) if sessions else []
+        response = client.list_sessions(memory_id=memory_id, actor_id=actor_id)
+        return _normalize_session_list(response)
     except Exception as exc:
         logger.error("list_sessions failed: %s", exc)
         return []
+
+
+def _normalize_session_list(response: object) -> list[dict]:
+    """Unwrap the various shapes ``list_sessions`` may return.
+
+    The boto3 client returns ``{"sessionSummaries": [...], "ResponseMetadata":
+    {...}}``; some SDK wrappers return the list directly, and older versions
+    yielded plain id strings.
+    """
+    if response is None:
+        return []
+    if isinstance(response, dict):
+        summaries = response.get("sessionSummaries") or response.get("sessions") or []
+        return list(summaries)
+    if isinstance(response, list):
+        return response
+    return list(response)
 
 
 def get_session_history(
@@ -124,12 +141,34 @@ def get_session_history(
         return []
     try:
         client = _memory_client(region)
-        events = client.list_events(
+        response = client.list_events(
             memory_id=memory_id,
             session_id=thread_id,
             actor_id=actor_id,
         )
-        return list(events) if events else []
+        return _normalize_event_list(response)
     except Exception as exc:
         logger.error("get_session_history failed: %s", exc)
         return []
+
+
+def _normalize_event_list(response: object) -> list[dict]:
+    """Unwrap the various shapes ``list_events`` may return.
+
+    The boto3 client returns
+    ``{"events"/"eventSummaries": [...], "ResponseMetadata": {...}}``; some
+    SDK wrappers return the list directly.
+    """
+    if response is None:
+        return []
+    if isinstance(response, dict):
+        events = (
+            response.get("events")
+            or response.get("eventSummaries")
+            or response.get("Events")
+            or []
+        )
+        return list(events)
+    if isinstance(response, list):
+        return response
+    return list(response)

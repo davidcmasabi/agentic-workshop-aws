@@ -17,6 +17,20 @@
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
       "env": {},
       "description": "Example STDIO server (Node). Reads local files under /tmp. Requires Node.js installed locally."
+    },
+    "fetch": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "env": {},
+      "description": "Reads and extracts clean text or markdown from public web URLs. Highly useful for agents needing to read docs or articles on the fly. Python package launched via uvx (uv must be installed locally)."
+    },
+    "memory": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "env": {},
+      "description": "Provides a local knowledge graph for the agent to store and retrieve entities and relations, allowing it to remember facts across sessions."
     }
   }
 }

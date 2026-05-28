@@ -148,17 +148,19 @@ def load_mcp_tools_sync(
     """
     import asyncio
 
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            import concurrent.futures
+    coro_factory = lambda: load_mcp_tools(server_names, all_servers)
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(
-                    asyncio.run, load_mcp_tools(server_names, all_servers)
-                )
-                return future.result(timeout=30)
-        return loop.run_until_complete(load_mcp_tools(server_names, all_servers))
+    try:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro_factory())
+
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(lambda: asyncio.run(coro_factory()))
+            return future.result(timeout=30)
     except Exception as exc:
         logger.error("MCP sync load failed: %s", exc)
         return []

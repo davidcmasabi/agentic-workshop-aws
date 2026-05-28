@@ -29,10 +29,10 @@ logging.basicConfig(level=logging.WARNING)
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-_MODEL_OPTIONS = ["haiku", "nova-lite", "sonnet-4.6"]
+_MODEL_OPTIONS = ["nova-lite", "haiku", "sonnet-4.6"]
 _MODEL_LABELS = {
-    "haiku": "Claude Haiku (fast, cheap)",
-    "nova-lite": "Amazon Nova Lite (fast, balanced)",
+    "haiku": "Claude Haiku (fast, balanced)",
+    "nova-lite": "Amazon Nova Lite (fast, cheap)",
     "sonnet-4.6": "Claude Sonnet 4.6 (most capable)",
 }
 
@@ -173,10 +173,30 @@ def _render_session_list(agent: object) -> None:
         return
 
     for session in sessions:
-        session_id = session.get("session_id") or session.get("id") or str(session)
+        session_id = _extract_session_id(session)
+        if not session_id:
+            continue
         label = session_id[:30] + ("..." if len(session_id) > 30 else "")
         if st.button(label, key=f"session_{session_id}", use_container_width=True):
             _switch_session(agent, session_id)
+
+
+def _extract_session_id(session: object) -> str:
+    """Pull a session id out of whatever shape the memory backend returned.
+
+    AgentCore's SDK has returned plain id strings, camelCase dicts
+    (``sessionId``) and snake_case dicts (``session_id``) across versions.
+    """
+    if isinstance(session, str):
+        return session
+    if isinstance(session, dict):
+        return (
+            session.get("session_id")
+            or session.get("sessionId")
+            or session.get("id")
+            or ""
+        )
+    return str(session)
 
 
 def _switch_session(agent: object, session_id: str) -> None:
@@ -202,21 +222,47 @@ def _switch_session(agent: object, session_id: str) -> None:
 def _history_to_messages(history: list[dict]) -> list[dict]:
     """Convert AgentCore history events to chat message dicts.
 
-    Args:
-        history: List of event dicts from agent.get_history().
-
-    Returns:
-        List of {'role': str, 'content': str} dicts.
+    AgentCore returns each event as ``{"payload": [{"conversational":
+    {"role": "USER"|"ASSISTANT", "content": {"text": "..."}}}, ...], ...}``.
+    We flatten that into Streamlit's chat shape. Plain ``{role, content}``
+    dicts are also accepted for older payload formats.
     """
-    messages = []
+    messages: list[dict] = []
     for event in history:
-        role = event.get("role") or event.get("type", "")
-        content = event.get("content", str(event))
-        if role in ("human", "user"):
-            messages.append({"role": "user", "content": str(content)})
-        elif role in ("ai", "assistant"):
-            messages.append({"role": "assistant", "content": str(content)})
+        for role, text in _iter_event_turns(event):
+            if not text:
+                continue
+            normalized = "user" if role in {"user", "human", "USER"} else "assistant"
+            messages.append({"role": normalized, "content": text})
     return messages
+
+
+def _iter_event_turns(event: dict) -> list[tuple[str, str]]:
+    """Yield (role, text) pairs from a single AgentCore event."""
+    turns: list[tuple[str, str]] = []
+
+    if not isinstance(event, dict):
+        return turns
+
+    payload = event.get("payload")
+    if isinstance(payload, list):
+        for block in payload:
+            if not isinstance(block, dict):
+                continue
+            conv = block.get("conversational") or block.get("Conversational")
+            if not isinstance(conv, dict):
+                continue
+            content = conv.get("content")
+            text = content.get("text", "") if isinstance(content, dict) else str(content or "")
+            turns.append((conv.get("role", ""), text))
+        if turns:
+            return turns
+
+    role = event.get("role") or event.get("type", "")
+    content = event.get("content", "")
+    if role:
+        turns.append((str(role), str(content)))
+    return turns
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +484,11 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
 
 
 def _render_chat_tab(agent: object) -> None:
-    """Render the main chat interface tab.
+    """Render the chat history and HITL widget.
+
+    The chat input itself lives at the top level of ``main()`` so Streamlit
+    docks it to the bottom of the viewport — inside a tab it would render
+    inline.
 
     Args:
         agent: WorkshopAgent instance.
@@ -446,13 +496,19 @@ def _render_chat_tab(agent: object) -> None:
     _render_chat_history()
     _render_hitl_widget(agent)
 
-    user_input = st.chat_input("Type your message here...")
-    if user_input and not st.session_state.pending_hitl:
-        st.session_state.messages.append({"role": "user", "content": user_input})
-        with st.chat_message("user"):
-            st.markdown(user_input)
-        with st.chat_message("assistant"):
-            _stream_response(agent, user_input, st.session_state.thread_id)
+
+def _handle_user_message(agent: object, user_input: str) -> None:
+    """Append the user's turn and stream the assistant reply.
+
+    Args:
+        agent: WorkshopAgent instance.
+        user_input: Raw text from the chat input.
+    """
+    st.session_state.messages.append({"role": "user", "content": user_input})
+    with st.chat_message("user"):
+        st.markdown(user_input)
+    with st.chat_message("assistant"):
+        _stream_response(agent, user_input, st.session_state.thread_id)
 
 
 # ---------------------------------------------------------------------------
@@ -537,13 +593,24 @@ def _render_eval_summary(summary: dict) -> None:
         st.caption("Reports saved to: `evals/reports/`")
 
 
-def _run_evaluation_and_store() -> None:
-    """Run the evaluation and store the result in session state."""
+def _run_evaluation_and_store(
+    agent_model_override: str | None,
+    judge_model_override: str | None,
+) -> None:
+    """Run the evaluation and store the result in session state.
+
+    Args:
+        agent_model_override: Model alias to test, or None for user-config default.
+        judge_model_override: Model alias for the judge, or None for judge.yaml default.
+    """
     sys.path.insert(0, str(_REPO_ROOT))
     from evals.run_eval import run_evaluation
 
     try:
-        summary = run_evaluation()
+        summary = run_evaluation(
+            agent_model_override=agent_model_override,
+            judge_model_override=judge_model_override,
+        )
         st.session_state.eval_summary = summary
     except Exception as exc:
         st.session_state.eval_summary = {"error": str(exc)}
@@ -552,13 +619,22 @@ def _run_evaluation_and_store() -> None:
 
 
 def _render_eval_tab() -> None:
-    """Render the evaluation tab with run button and results display."""
+    """Render the evaluation tab with model pickers, run button, and results."""
     st.markdown("## Check How Well the Agent Is Doing")
     st.markdown(
-        "This evaluation tests the agent on a set of sample questions and "
-        "grades its answers automatically. You can use it to see if the agent "
-        "is behaving as expected. Edit `configs/eval/judge.yaml` to change the "
-        "questions or scoring rules."
+        "This evaluation tests the **local** agent (in this Streamlit process — "
+        "not the deployed AgentCore Runtime) on the questions in "
+        "`configs/eval/judge.yaml`, then asks an LLM judge to score every answer "
+        "1–5 on each criterion. Pick which model is *being tested* and which "
+        "model *plays the judge* below."
+    )
+
+    agent_model, judge_model = _render_eval_model_pickers()
+
+    st.caption(
+        f"➡️  Will test **{_MODEL_LABELS.get(agent_model, agent_model)}**, "
+        f"judged by **{_MODEL_LABELS.get(judge_model, judge_model)}**, "
+        "running locally."
     )
 
     col_run, col_clear = st.columns([2, 1])
@@ -581,7 +657,7 @@ def _render_eval_tab() -> None:
             "Running evaluation — this may take a minute or two while the agent "
             "answers each question and the grader scores each response..."
         ):
-            _run_evaluation_and_store()
+            _run_evaluation_and_store(agent_model, judge_model)
         st.rerun()
 
     summary = st.session_state.eval_summary
@@ -690,6 +766,11 @@ def main() -> None:
 
     with eval_tab:
         _render_eval_tab()
+
+    user_input = st.chat_input("Type your message here...")
+    if user_input and not st.session_state.pending_hitl:
+        with chat_tab:
+            _handle_user_message(agent, user_input)
 
 
 if __name__ == "__main__":

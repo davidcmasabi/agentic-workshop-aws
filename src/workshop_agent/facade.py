@@ -300,17 +300,16 @@ class WorkshopAgent:
         if edited_args is not None:
             payload["args"] = edited_args
 
-        result = self._agent.invoke(
-            Command(resume={"decisions": [payload]}),
-            config={
-                "configurable": {
-                    "thread_id": clean_thread_id,
-                    "actor_id": actor_id,
-                },
-                "metadata": {"actor_id": actor_id, "thread_id": clean_thread_id},
-                "recursion_limit": self._harness.agent.recursion_limit,
+        config = {
+            "configurable": {
+                "thread_id": clean_thread_id,
+                "actor_id": actor_id,
             },
-        )
+            "metadata": {"actor_id": actor_id, "thread_id": clean_thread_id},
+            "recursion_limit": self._harness.agent.recursion_limit,
+        }
+        resume_command = Command(resume={"decisions": [payload]})
+        result = _invoke_agent_sync_or_async(self._agent, resume_command, config)
         messages = result.get("messages", [])
         if not messages:
             return "No response after resume."
@@ -420,6 +419,38 @@ async def _drain_astream_events(
             event_queue.put(processed)
 
 
+def _invoke_agent_sync_or_async(agent: Any, payload: Any, config: dict) -> dict:
+    """Invoke a LangGraph agent, falling back to ``ainvoke`` when needed.
+
+    Why: MCP tools and other async-only ``StructuredTool``s raise
+    ``StructuredTool does not support sync invocation`` when reached via the
+    sync code path. We try sync first (fast, no event loop), and fall back to
+    running ``ainvoke`` in a fresh event loop on a worker thread when sync
+    fails for that reason — Streamlit's script thread does not own a loop, so
+    ``asyncio.run`` is safe there.
+    """
+    import asyncio
+    import concurrent.futures
+
+    try:
+        return agent.invoke(payload, config=config)
+    except NotImplementedError as exc:
+        if "sync invocation" not in str(exc):
+            raise
+    except RuntimeError as exc:
+        if "sync invocation" not in str(exc).lower():
+            raise
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(agent.ainvoke(payload, config=config))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(lambda: asyncio.run(agent.ainvoke(payload, config=config)))
+        return future.result()
+
+
 def _detect_pending_interrupt(
     agent: Any,
     config: dict,
@@ -449,15 +480,54 @@ def _detect_pending_interrupt(
         return None
 
     interrupt_value = interrupts[0].value
-    if not isinstance(interrupt_value, dict):
-        interrupt_value = {"raw": interrupt_value}
+    tool_name, tool_args = _extract_interrupt_tool_call(interrupt_value)
 
     return {
         "type": "hitl_approval",
-        "tool_name": interrupt_value.get("tool", ""),
-        "tool_args": interrupt_value.get("args", {}),
+        "tool_name": tool_name,
+        "tool_args": tool_args,
         "thread_id": thread_id,
     }
+
+
+def _extract_interrupt_tool_call(value: Any) -> tuple[str, dict]:
+    """Pull a tool name + args out of whatever HITL interrupt shape we got.
+
+    ``HumanInTheLoopMiddleware`` (the canonical LangChain path) sends a
+    ``HITLRequest`` shaped as
+    ``{"action_requests": [{"name": ..., "args": ...}, ...], "review_configs": ...}``.
+    The manual ``wrap_tool_call`` fallback sends ``{"tool": ..., "args": ...}``.
+    A bare list of action requests is also tolerated.
+    """
+    if isinstance(value, list) and value:
+        value = value[0]
+
+    if not isinstance(value, dict):
+        return (str(value), {})
+
+    action_requests = value.get("action_requests")
+    if isinstance(action_requests, list) and action_requests:
+        first = action_requests[0]
+        if isinstance(first, dict):
+            return (
+                first.get("name") or first.get("action") or first.get("tool") or "",
+                first.get("args") or {},
+            )
+
+    action_request = value.get("action_request")
+    if isinstance(action_request, dict):
+        return (
+            action_request.get("name")
+            or action_request.get("action")
+            or action_request.get("tool")
+            or "",
+            action_request.get("args") or {},
+        )
+
+    return (
+        value.get("tool") or value.get("name") or value.get("action") or "",
+        value.get("args") or value.get("tool_input") or {},
+    )
 
 
 def _process_event(event: dict, thread_id: str) -> dict | None:

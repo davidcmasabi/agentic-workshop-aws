@@ -40,8 +40,25 @@ human_in_the_loop:
 # Guardrails apply scope. "both" runs the Bedrock guardrail on the user
 # message AND on the assistant's reply. Use "input" or "output" to scope to
 # one side only (cheaper, but less safe).
+#
+# IMPORTANT: there are TWO `blocked_message` fields and they are independent:
+#
+#   1. THIS file → `guardrails.blocked_message`
+#      What the AGENT (this harness) returns to the end user when a
+#      guardrail intervenes locally. Edit this to set your brand voice.
+#
+#   2. `configs/guardrails/guardrail.yaml: blocked_message`
+#      What Bedrock returns when its server-side guardrail fires (visible
+#      in the Bedrock playground and from direct `apply-guardrail` API
+#      calls). The harness does NOT thread it through to chat replies.
+#
+# Editing only one of the two leaves the other on the generic default.
+# Keep them in sync if you want consistent UX across surfaces.
 guardrails:
   apply_to: input            # input | output | both
+  blocked_message: >-
+    I'm sorry, but I can't help with that request.
+    Please rephrase your question or ask about a different topic.
 
 # External MCP servers to connect. Names must exist in mcp/mcp_servers.json.
 mcp_servers:

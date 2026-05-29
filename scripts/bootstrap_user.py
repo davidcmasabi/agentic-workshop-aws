@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -80,7 +81,15 @@ def _terraform_apply() -> None:
     print("[2/5] terraform init ...")
     _run(["terraform", "init", "-input=false", "-no-color"], TF_DIR)
     print("[3/5] terraform apply (-auto-approve) ...")
+    print("      ↳ This provisions your AWS infrastructure (~3-5 minutes total).")
+    print("      ↳ AgentCore Memory creation alone takes 2-3 minutes —")
+    print("        Terraform will print 'Still creating...' progress lines")
+    print("        every ~10s. DON'T Ctrl-C unless you see an actual error.")
+    start = time.monotonic()
     _run(["terraform", "apply", "-input=false", "-auto-approve", "-no-color"], TF_DIR)
+    elapsed = time.monotonic() - start
+    mins, secs = divmod(int(elapsed), 60)
+    print(f"      ↳ terraform apply finished in {mins}m {secs}s.")
 
 
 def _terraform_outputs() -> dict[str, dict]:

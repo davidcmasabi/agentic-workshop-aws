@@ -1,0 +1,53 @@
+diff --git a/src/workshop_agent/extensions/registry.py b/src/workshop_agent/extensions/registry.py
+index 44328da..0b2af32 100644
+--- a/src/workshop_agent/extensions/registry.py
++++ b/src/workshop_agent/extensions/registry.py
+@@ -44,10 +44,48 @@ def build_tool_list(
+ 
+     tools.extend(_load_capability_tools(user_config, harness_config))
+ 
++    tools.extend(_load_long_term_memory_tools(user_config, harness_config))
++
+     logger.info("Total tools registered: %d", len(tools))
+     return tools
+ 
+ 
++def _load_long_term_memory_tools(
++    user_config: UserConfig,
++    harness_config: HarnessConfig,
++) -> list[Any]:
++    """Provision long-term memory strategies and expose recall/remember tools.
++
++    Args:
++        user_config: Per-user config with memory.long_term block.
++        harness_config: Provides AWS region.
++
++    Returns:
++        Two tools (recall_memory, remember) when enabled; empty list otherwise.
++    """
++    lt = user_config.memory.long_term
++    memory_id = user_config.aws.agentcore_memory_id
++    if not lt.enabled or not memory_id:
++        return []
++    from workshop_agent.core.runtime import sanitize_id
++    from workshop_agent.memory.long_term import build_long_term_tools, ensure_strategies
++
++    actor_id = sanitize_id(user_config.user_name)
++    namespace_prefix = lt.namespace_prefix or actor_id
++    region = harness_config.aws.region
++    try:
++        ensure_strategies(memory_id, region, lt.strategies, namespace_prefix)
++    except Exception as exc:
++        logger.error("long_term: ensure_strategies failed: %s", exc)
++    return build_long_term_tools(
++        memory_id=memory_id,
++        region=region,
++        actor_id=actor_id,
++        namespace_prefix=namespace_prefix,
++        top_k=lt.top_k,
++    )
++
++
+ def _load_builtin_tools(harness_config: HarnessConfig) -> list[Any]:
+     """Load drop-in tools from the tools/ directory.
+ 

@@ -1,0 +1,23 @@
+diff --git a/configs/users/example-user.yaml b/configs/users/example-user.yaml
+index 8f36e93..079bda8 100644
+--- a/configs/users/example-user.yaml
++++ b/configs/users/example-user.yaml
+@@ -55,3 +55,18 @@ skills_enabled: true
+ observability:
+   langfuse:
+     enabled: false
++
++# Long-term memory. Short-term session memory is always on. Flip the
++# long_term flag below to also extract durable user preferences, semantic
++# facts, and summaries from your sessions and expose recall_memory /
++# remember tools to the agent. Strategies are provisioned on the existing
++# AgentCore Memory resource on first run.
++memory:
++  long_term:
++    enabled: false           # set true to turn on cross-session memory
++    strategies:              # subset of: user_preference | semantic | summary
++      - user_preference
++      - semantic
++      - summary
++    namespace_prefix: ""     # defaults to your user_name when empty
++    top_k: 3                 # max records returned per recall_memory call

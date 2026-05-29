@@ -40,7 +40,7 @@ def _fake_skills() -> list[dict]:
         {
             "name": "greeting-style",
             "description": "Greeting skill for workshop participants.",
-            "path": "agentic-ws/skills/example-skill/SKILL.md",
+            "path": "agentic-ws/skills/greeting-style/SKILL.md",
         },
         {
             "name": "code-interpreter",
@@ -101,13 +101,13 @@ class TestAgentComposeSystemPrompt:
         with patch(
             "workshop_agent.core.agent._skill_catalogue_lines",
             return_value=[
-                "- greeting-style: Greeting skill. — load with read_skill_file(skill_path='example-skill/SKILL.md')",
+                "- greeting-style: Greeting skill. — load with read_skill_file(skill_path='greeting-style/SKILL.md')",
                 "- code-interpreter: Python skill. — load with read_skill_file(skill_path='code-interpreter/SKILL.md')",
             ],
         ):
             prompt = _compose_system_prompt(user_config, harness_config)
 
-        assert "example-skill/SKILL.md" in prompt
+        assert "greeting-style/SKILL.md" in prompt
         assert "code-interpreter/SKILL.md" in prompt
 
     def test_omits_catalogue_when_skills_disabled(self) -> None:
@@ -158,7 +158,7 @@ class TestAgentComposeSystemPrompt:
         with patch(
             "workshop_agent.core.agent._skill_catalogue_lines",
             return_value=[
-                "- greeting-style: desc — load with read_skill_file(skill_path='example-skill/SKILL.md')",
+                "- greeting-style: desc — load with read_skill_file(skill_path='greeting-style/SKILL.md')",
             ],
         ):
             prompt = _compose_system_prompt(user_config, harness_config)
@@ -205,6 +205,55 @@ class TestSkillCatalogueLines:
 
         lines = _skill_catalogue_lines(tmp_path / "no-such-dir")
         assert lines == []
+
+
+class TestGreetingSkillRename:
+    """Regression tests confirming folder rename: example-skill -> greeting-style."""
+
+    def test_greeting_skill_path_matches_name(self) -> None:
+        """The catalogue path for greeting-style must be 'greeting-style/SKILL.md'."""
+        from workshop_agent.core.agent import _skill_catalogue_lines
+
+        real_skills = Path(__file__).resolve().parents[2] / "skills"
+        if not real_skills.exists():
+            pytest.skip("skills/ directory not present")
+
+        lines = _skill_catalogue_lines(real_skills)
+        greeting_lines = [ln for ln in lines if "greeting-style" in ln]
+        assert greeting_lines, "greeting-style skill not found in catalogue"
+        assert "greeting-style/SKILL.md" in greeting_lines[0], (
+            f"Expected 'greeting-style/SKILL.md' in catalogue line, got: {greeting_lines[0]}"
+        )
+
+    def test_catalogue_line_leads_with_human_name(self) -> None:
+        """Each catalogue line must start with '- <name>:' so the model sees the human name first."""
+        from workshop_agent.core.agent import _skill_catalogue_lines
+
+        real_skills = Path(__file__).resolve().parents[2] / "skills"
+        if not real_skills.exists():
+            pytest.skip("skills/ directory not present")
+
+        lines = _skill_catalogue_lines(real_skills)
+        for line in lines:
+            assert line.startswith("- "), f"Line does not start with '- ': {line!r}"
+            name_part = line.split(":")[0].lstrip("- ")
+            assert name_part, f"Name is empty in line: {line!r}"
+
+    def test_browse_web_mentioned_in_system_prompt(self) -> None:
+        """BASE_SYSTEM_PROMPT must tell the model it can use browse_web."""
+        from workshop_agent.core.prompts import BASE_SYSTEM_PROMPT
+
+        assert "browse_web" in BASE_SYSTEM_PROMPT, (
+            "BASE_SYSTEM_PROMPT must mention browse_web so the model knows it can browse"
+        )
+
+    def test_skill_matching_instruction_in_system_prompt(self) -> None:
+        """BASE_SYSTEM_PROMPT must include a SKILL MATCHING instruction."""
+        from workshop_agent.core.prompts import BASE_SYSTEM_PROMPT
+
+        assert "SKILL MATCHING" in BASE_SYSTEM_PROMPT, (
+            "BASE_SYSTEM_PROMPT must include SKILL MATCHING guidance"
+        )
 
 
 class TestSkillPathFromMetadata:

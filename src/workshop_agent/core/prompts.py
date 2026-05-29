@@ -30,6 +30,14 @@ TOOL CATEGORIES:
 - Skills: built-in skills are listed below under "Available skills". Load them with
   the read_skill_file tool using the exact skill_path shown. Do NOT use web search
   or AWS documentation tools to find or load these built-in skills.
+- Web browsing: You CAN browse external websites using the browse_web tool (AgentCore
+  Browser). When asked to open, visit, or read a URL or web page, call browse_web
+  directly — do NOT refuse or claim you lack permission.
+
+SKILL MATCHING: When a user asks to "load" or "use" a skill, match their phrasing to
+the closest skill name listed in the catalogue below (e.g. "greeting skill" matches
+"greeting-style"). Use read_skill_file with the exact skill_path shown next to that
+skill name.
 """
 
 SKILL_CATALOGUE_HEADER = "Available skills (load with the read_skill_file tool):"

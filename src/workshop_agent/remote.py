@@ -24,10 +24,7 @@ from workshop_agent.config.loader import (
     load_harness_config,
 )
 from workshop_agent.core.runtime import sanitize_id
-from workshop_agent.memory.agentcore_memory import (
-    get_session_history,
-    list_sessions,
-)
+from workshop_agent.memory.agentcore_memory import list_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -117,12 +114,51 @@ class RemoteWorkshopAgent:
         )
 
     def get_history(self, thread_id: str) -> list[dict]:
-        return get_session_history(
-            self._user.aws.agentcore_memory_id,
-            thread_id,
-            self._harness.aws.region,
-            actor_id=sanitize_id(self._user.user_name),
+        """Return chat history for a thread by asking the deployed runtime to decode it.
+
+        The deployed container calls ``facade.get_history(thread_id)`` which
+        uses ``agent.get_state`` to deserialise opaque checkpointer blobs into
+        ``{role, content}`` dicts. The result arrives as a single SSE frame
+        ``{"type":"history","messages":[...]}``.
+
+        Args:
+            thread_id: Session/thread identifier (will be sanitized).
+
+        Returns:
+            List of ``{role, content}`` dicts, or ``[]`` on any error.
+        """
+        try:
+            return self._invoke_get_history(thread_id)
+        except Exception as exc:
+            logger.error("get_history remote call failed: %s", exc)
+            return []
+
+    def _invoke_get_history(self, thread_id: str) -> list[dict]:
+        """Send a get_history action to the deployed runtime and parse the SSE response.
+
+        Args:
+            thread_id: Session/thread identifier (will be sanitized).
+
+        Returns:
+            List of ``{role, content}`` dicts from the history SSE frame.
+        """
+        actor_id = sanitize_id(self._user.user_name)
+        clean_thread_id = sanitize_id(thread_id)
+        runtime_session_id = _pad_runtime_session_id(clean_thread_id)
+        payload = json.dumps(
+            {"action": "get_history", "thread_id": clean_thread_id, "actor_id": actor_id}
+        ).encode("utf-8")
+
+        client = self._get_client()
+        resp = client.invoke_agent_runtime(
+            agentRuntimeArn=self._user.aws.runtime_arn,
+            runtimeSessionId=runtime_session_id,
+            payload=payload,
+            contentType="application/json",
+            accept="text/event-stream",
         )
+        body = resp.get("response") or resp.get("body")
+        return _parse_history_sse(body)
 
     def registry(self) -> dict:
         """Return the deployed image's registry, derived from the same config.
@@ -145,6 +181,20 @@ class RemoteWorkshopAgent:
         decision: str = "approve",
         edited_args: dict | None = None,
     ) -> str:
+        """Resume a remotely interrupted agent and return the final answer.
+
+        Streams the SSE response, collecting tokens, final_answer events, and
+        any second-interrupt hitl_approval events. Returns the richest answer
+        available — never an empty string when the runtime did produce output.
+
+        Args:
+            thread_id: The thread that was interrupted.
+            decision: "approve" | "reject".
+            edited_args: Modified tool args for "edit" decisions.
+
+        Returns:
+            Final answer string, second-interrupt pending message, or fallback.
+        """
         actor_id = sanitize_id(self._user.user_name)
         clean_thread_id = sanitize_id(thread_id)
         runtime_session_id = _pad_runtime_session_id(clean_thread_id)
@@ -167,17 +217,71 @@ class RemoteWorkshopAgent:
             accept="text/event-stream",
         )
         response_body = resp.get("response") or resp.get("body")
-        final = ""
-        tokens: list[str] = []
-        for ev in _stream_sse_events(response_body):
-            ev_type = ev.get("type")
-            if ev_type == "token":
-                tokens.append(str(ev.get("content", "")))
-            elif ev_type == "final_answer":
-                final = str(ev.get("content", ""))
-            elif ev.get("response"):
-                final = str(ev["response"])
-        return final or "".join(tokens) or "No response after resume."
+        return _extract_resume_answer_from_sse(response_body)
+
+
+def _parse_history_sse(body: Any) -> list[dict]:
+    """Extract the messages list from a history SSE frame.
+
+    Looks for a ``{"type":"history","messages":[...]}`` event in the SSE
+    stream and returns the ``messages`` list. Returns ``[]`` if no such
+    frame is found or parsing fails.
+
+    Args:
+        body: StreamingBody, bytes, or str from invoke_agent_runtime response.
+
+    Returns:
+        List of ``{role, content}`` dicts, or ``[]`` on any error.
+    """
+    for ev in _stream_sse_events(body):
+        if ev.get("type") == "history":
+            messages = ev.get("messages")
+            if isinstance(messages, list):
+                return messages
+    return []
+
+
+def _extract_resume_answer_from_sse(body: Any) -> str:
+    """Extract the best available answer from an SSE resume response body.
+
+    Prioritises ``final_answer`` events, then accumulated ``token`` chunks,
+    then a second ``hitl_approval`` (second interrupt), then a bare
+    ``response`` envelope field. Returns a non-empty fallback only when the
+    stream produced no usable content at all.
+
+    Args:
+        body: StreamingBody, bytes, or str from invoke_agent_runtime.
+
+    Returns:
+        Final answer text, or a pending-approval message, or the fallback
+        string "No response after resume."
+    """
+    final = ""
+    tokens: list[str] = []
+    second_hitl: dict | None = None
+
+    for ev in _stream_sse_events(body):
+        ev_type = ev.get("type")
+        if ev_type == "token":
+            tokens.append(str(ev.get("content", "")))
+        elif ev_type == "final_answer":
+            final = str(ev.get("content", ""))
+        elif ev_type == "hitl_approval":
+            second_hitl = ev
+        elif ev.get("response"):
+            final = str(ev["response"])
+
+    if final:
+        return final
+    joined_tokens = "".join(tokens)
+    if joined_tokens:
+        return joined_tokens
+    if second_hitl:
+        tool_name = second_hitl.get("tool_name", "unknown")
+        tool_args = second_hitl.get("tool_args", {})
+        args_str = f"({tool_args})" if tool_args else "()"
+        return f"Awaiting approval to run: {tool_name}{args_str}. Approve or reject to continue."
+    return "No response after resume."
 
 
 def _pad_runtime_session_id(thread_id: str, min_len: int = 33) -> str:
@@ -215,7 +319,9 @@ def _stream_sse_events(body: Any) -> Generator[dict, None, None]:
         raw_lines = body.iter_lines(chunk_size=64)
     elif hasattr(body, "read"):
         data = body.read()
-        raw_lines = (data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)).splitlines()
+        raw_lines = (
+            data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)
+        ).splitlines()
     elif isinstance(body, bytes):
         raw_lines = body.decode("utf-8", errors="replace").splitlines()
     else:

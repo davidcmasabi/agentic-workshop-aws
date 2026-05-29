@@ -1,6 +1,6 @@
 ---
 name: greeting-style
-description: Use when the user asks for a greeting, welcome message, or introduction. Defines the workshop's friendly greeting style.
+description: "Use when the user says hello, hi, asks for a greeting, welcome message, introduction, or wants to know how to get started. Triggers on phrases like 'greet me', 'give me a greeting', 'introduce yourself', or 'say hello'. Defines the workshop's warm, friendly greeting style."
 ---
 
 # Greeting Style Skill

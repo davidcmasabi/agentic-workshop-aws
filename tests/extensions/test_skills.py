@@ -21,17 +21,17 @@ from workshop_agent.extensions.skills import (
 
 @pytest.fixture()
 def skills_dir(tmp_path: Path) -> Path:
-    """Create a minimal skills directory with one example skill."""
-    skill_dir = tmp_path / "example-skill"
+    """Create a minimal skills directory with one greeting-style skill."""
+    skill_dir = tmp_path / "greeting-style"
     skill_dir.mkdir()
     content = textwrap.dedent("""\
         ---
-        name: example-skill
-        description: A greeting skill for testing.
+        name: greeting-style
+        description: Use when the user asks for a greeting, hello, welcome, or introduction.
         ---
-        # Example Skill
+        # Greeting Style Skill
 
-        This skill greets users.
+        This skill defines how to greet users.
     """)
     (skill_dir / "SKILL.md").write_text(content)
     return tmp_path
@@ -47,7 +47,7 @@ class TestDiscoverSkills:
     def test_discovers_skill(self, skills_dir: Path) -> None:
         skills = discover_skills(skills_dir)
         assert len(skills) == 1
-        assert skills[0]["name"] == "example-skill"
+        assert skills[0]["name"] == "greeting-style"
 
     def test_empty_dir_returns_empty(self, empty_skills_dir: Path) -> None:
         skills = discover_skills(empty_skills_dir)
@@ -104,7 +104,7 @@ class TestReadFrontmatter:
 
 class TestResolveAndGuard:
     def test_valid_path_resolves(self, skills_dir: Path) -> None:
-        resolved, error = _resolve_and_guard("example-skill/SKILL.md", skills_dir)
+        resolved, error = _resolve_and_guard("greeting-style/SKILL.md", skills_dir)
         assert error is None
         assert resolved is not None
 
@@ -129,7 +129,7 @@ class TestResolveAndGuard:
         assert error is not None
 
     def test_directory_path_blocked(self, skills_dir: Path) -> None:
-        resolved, error = _resolve_and_guard("example-skill", skills_dir)
+        resolved, error = _resolve_and_guard("greeting-style", skills_dir)
         assert resolved is None
         assert "directory" in (error or "").lower()
 
@@ -151,8 +151,8 @@ class TestBuildReadSkillTool:
 
     def test_tool_reads_existing_skill(self, skills_dir: Path) -> None:
         tool = build_read_skill_tool(skills_dir)
-        result = tool.invoke({"skill_path": "example-skill/SKILL.md"})
-        assert "example-skill" in result.lower() or "greeting" in result.lower()
+        result = tool.invoke({"skill_path": "greeting-style/SKILL.md"})
+        assert "greeting-style" in result.lower() or "greeting" in result.lower()
 
     def test_tool_rejects_traversal(self, skills_dir: Path) -> None:
         tool = build_read_skill_tool(skills_dir)
@@ -162,7 +162,11 @@ class TestBuildReadSkillTool:
     def test_tool_error_on_missing_file(self, skills_dir: Path) -> None:
         tool = build_read_skill_tool(skills_dir)
         result = tool.invoke({"skill_path": "nonexistent/SKILL.md"})
-        assert "not found" in result.lower() or "available" in result.lower() or "denied" in result.lower()
+        assert (
+            "not found" in result.lower()
+            or "available" in result.lower()
+            or "denied" in result.lower()
+        )
 
     def test_tool_rejects_absolute_path(self, skills_dir: Path) -> None:
         tool = build_read_skill_tool(skills_dir)

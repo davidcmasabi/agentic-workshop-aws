@@ -15,6 +15,7 @@ from workshop_agent.facade import (
     _build_config,
     _count_pending_tool_calls,
     _detect_pending_interrupt,
+    _extract_ai_text_from_result,
     _pending_interrupt_message,
     _process_event,
 )
@@ -109,12 +110,16 @@ class TestWorkshopAgentInit:
 
 
 def _make_agent_with_no_interrupt(content: str) -> MagicMock:
-    """Build a mock agent that returns a message and no pending interrupt."""
+    """Build a mock agent that returns an AIMessage and no pending interrupt."""
     mock_message = MagicMock()
+    mock_message.type = "ai"
     mock_message.content = content
     mock_agent = MagicMock()
     mock_agent.invoke.return_value = {"messages": [mock_message]}
-    mock_agent.get_state.return_value = MagicMock(interrupts=())
+    mock_agent.get_state.return_value = MagicMock(
+        interrupts=(),
+        values={"messages": [mock_message]},
+    )
     return mock_agent
 
 
@@ -181,9 +186,12 @@ class TestWorkshopAgentResume:
             "review_configs": [],
         }
         mock_agent = _make_agent_with_interrupt(interrupt_value)
-        mock_message = MagicMock()
-        mock_message.content = "Resumed successfully."
+        mock_message = _make_ai_message("Resumed successfully.")
         mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent.get_state.return_value = MagicMock(
+            interrupts=(),
+            values={"messages": [mock_message]},
+        )
         wa = _make_wa(mock_agent)
         result = wa.resume_after_hitl("t1", decision="approve")
         assert result == "Resumed successfully."
@@ -466,6 +474,257 @@ class TestDetectPendingInterrupt:
         agent = MagicMock()
         agent.get_state.side_effect = RuntimeError("no checkpointer")
         assert _detect_pending_interrupt(agent, {}, "t1") is None
+
+
+def _make_ai_message(content: str) -> MagicMock:
+    """Build a mock LangChain AIMessage with the given text content."""
+    msg = MagicMock()
+    msg.type = "ai"
+    msg.content = content
+    return msg
+
+
+def _make_tool_message(content: str = "tool result") -> MagicMock:
+    """Build a mock LangChain ToolMessage."""
+    msg = MagicMock()
+    msg.type = "tool"
+    msg.content = content
+    return msg
+
+
+def _make_agent_resume_empty_result_with_state(state_ai_text: str) -> MagicMock:
+    """Build a mock agent where resume result is empty but state has AI text.
+
+    Simulates the case where invoke() returns no new messages in its result
+    dict, but agent.get_state() has the final AI message stored in state.
+
+    Args:
+        state_ai_text: The AI text that will be in state.values["messages"].
+
+    Returns:
+        Configured mock agent.
+    """
+    mock_agent = MagicMock()
+    mock_agent.invoke.return_value = {"messages": []}
+
+    state_ai_msg = _make_ai_message(state_ai_text)
+    state_values = {"messages": [state_ai_msg]}
+    mock_state = MagicMock()
+    mock_state.values = state_values
+    mock_state.interrupts = ()
+    mock_agent.get_state.return_value = mock_state
+    return mock_agent
+
+
+def _make_agent_resume_tool_tail_with_state(state_ai_text: str) -> MagicMock:
+    """Build a mock agent where resume result ends with ToolMessage, state has AI text.
+
+    Simulates the common case: resume runs the tool, adds a ToolMessage to the
+    result, but the final AI response is only in persisted state (get_state).
+
+    Args:
+        state_ai_text: The AI text stored in agent state.
+
+    Returns:
+        Configured mock agent.
+    """
+    mock_agent = MagicMock()
+    tool_msg = _make_tool_message("tool ran ok")
+    mock_agent.invoke.return_value = {"messages": [tool_msg]}
+
+    state_ai_msg = _make_ai_message(state_ai_text)
+    state_values = {"messages": [_make_tool_message("tool ran ok"), state_ai_msg]}
+    mock_state = MagicMock()
+    mock_state.values = state_values
+    mock_state.interrupts = ()
+    mock_agent.get_state.return_value = mock_state
+    return mock_agent
+
+
+class TestExtractAiTextFromResult:
+    """Unit tests for _extract_ai_text_from_result."""
+
+    def test_returns_ai_message_text(self) -> None:
+        ai_msg = _make_ai_message("The answer is 42.")
+        result = _extract_ai_text_from_result({"messages": [ai_msg]})
+        assert result == "The answer is 42."
+
+    def test_skips_tool_message_returns_ai(self) -> None:
+        tool_msg = _make_tool_message("tool output")
+        ai_msg = _make_ai_message("Summary after tool.")
+        result = _extract_ai_text_from_result({"messages": [ai_msg, tool_msg]})
+        assert result == "Summary after tool."
+
+    def test_last_message_is_tool_only_returns_empty(self) -> None:
+        tool_msg = _make_tool_message("tool output")
+        result = _extract_ai_text_from_result({"messages": [tool_msg]})
+        assert result == ""
+
+    def test_empty_messages_returns_empty(self) -> None:
+        assert _extract_ai_text_from_result({"messages": []}) == ""
+
+    def test_no_messages_key_returns_empty(self) -> None:
+        assert _extract_ai_text_from_result({}) == ""
+
+    def test_ai_message_with_empty_content_skipped(self) -> None:
+        empty_ai = _make_ai_message("")
+        real_ai = _make_ai_message("Real answer.")
+        result = _extract_ai_text_from_result({"messages": [real_ai, empty_ai]})
+        assert result == "Real answer."
+
+
+class TestResumeAfterHitlStateRecovery:
+    """Tests for Bug 1: resume_after_hitl must recover text from state when result is empty."""
+
+    def test_resume_recovers_from_state_when_result_empty(self) -> None:
+        """Core bug fix: result has no AI message, state has the final answer."""
+        interrupt_value = {
+            "action_requests": [{"name": "delete_file", "args": {}}],
+            "review_configs": [],
+        }
+        mock_agent = _make_agent_resume_empty_result_with_state("File deleted successfully.")
+        mock_interrupt = MagicMock()
+        mock_interrupt.value = interrupt_value
+        mock_agent.get_state.return_value.interrupts = (mock_interrupt,)
+
+        wa = _make_wa(mock_agent)
+        wa.resume_after_hitl("t1", decision="approve")
+
+        mock_agent.get_state.return_value.interrupts = ()
+        mock_agent.get_state.return_value.values = {
+            "messages": [_make_ai_message("File deleted successfully.")]
+        }
+
+        result = wa.resume_after_hitl("t1", decision="approve")
+        assert result != "No response after resume."
+        assert "File deleted successfully." in result
+
+    def test_resume_recovers_when_result_ends_with_tool_message(self) -> None:
+        """Result ends with ToolMessage; AI answer is in state — must not return fallback."""
+        interrupt_value = {
+            "action_requests": [{"name": "fetch", "args": {"url": "https://example.com"}}],
+            "review_configs": [],
+        }
+        mock_agent = _make_agent_resume_tool_tail_with_state("Here is a summary of example.com.")
+        mock_interrupt = MagicMock()
+        mock_interrupt.value = interrupt_value
+        mock_agent.get_state.return_value.interrupts = (mock_interrupt,)
+
+        wa = _make_wa(mock_agent)
+
+        mock_agent.get_state.return_value.interrupts = ()
+
+        result = wa.resume_after_hitl("t1", decision="approve")
+        assert result != "No response after resume."
+        assert "summary" in result.lower() or "example.com" in result
+
+    def test_resume_result_has_ai_message_uses_it_directly(self) -> None:
+        """Happy path: result already has an AI message — use it without touching state."""
+        interrupt_value = {
+            "action_requests": [{"name": "delete_file", "args": {}}],
+            "review_configs": [],
+        }
+        mock_agent = _make_agent_with_interrupt(interrupt_value)
+        ai_msg = _make_ai_message("Completed in result.")
+        mock_agent.invoke.return_value = {"messages": [ai_msg]}
+        wa = _make_wa(mock_agent)
+
+        result = wa.resume_after_hitl("t1", decision="approve")
+        assert result == "Completed in result."
+
+    def test_resume_second_interrupt_returns_pending_message(self) -> None:
+        """After a resume, if the graph pauses again, return the pending-approval message."""
+        interrupt_value = {
+            "action_requests": [{"name": "step_one", "args": {}}],
+            "review_configs": [],
+        }
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = {"messages": []}
+
+        second_interrupt_value = {
+            "action_requests": [{"name": "step_two", "args": {"x": 1}}],
+            "review_configs": [],
+        }
+        first_interrupt = MagicMock()
+        first_interrupt.value = interrupt_value
+        second_interrupt_obj = MagicMock()
+        second_interrupt_obj.value = second_interrupt_value
+
+        call_count = {"n": 0}
+
+        def _get_state_side_effect(config: dict) -> MagicMock:
+            call_count["n"] += 1
+            state = MagicMock()
+            state.values = {"messages": []}
+            if call_count["n"] == 1:
+                state.interrupts = (first_interrupt,)
+            else:
+                state.interrupts = (second_interrupt_obj,)
+            return state
+
+        mock_agent.get_state.side_effect = _get_state_side_effect
+        wa = _make_wa(mock_agent)
+
+        result = wa.resume_after_hitl("t1", decision="approve")
+        assert result != "No response after resume."
+        assert "step_two" in result
+        assert "awaiting" in result.lower() or "approval" in result.lower()
+
+    def test_resume_nothing_anywhere_returns_fallback(self) -> None:
+        """When truly no answer exists anywhere, return the fallback string."""
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = {"messages": []}
+
+        mock_state = MagicMock()
+        mock_state.values = {"messages": []}
+        mock_state.interrupts = ()
+        mock_agent.get_state.return_value = mock_state
+
+        wa = _make_wa(mock_agent)
+        result = wa.resume_after_hitl("t1", decision="approve")
+        assert result == "No response after resume."
+
+
+class TestInvokeWithEmptyGuardrailResponse:
+    """Tests for Bug 2: invoke() must recover from guardrail-blocked empty answers."""
+
+    def test_invoke_recovers_guardrail_text_from_state(self) -> None:
+        """When model returns empty content, fall back to state for the guardrail message."""
+        empty_ai_msg = _make_ai_message("")
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = {"messages": [empty_ai_msg]}
+        mock_agent.get_state.return_value = MagicMock(
+            interrupts=(),
+            values={"messages": [_make_ai_message("I'm sorry, that request is blocked.")]},
+        )
+        wa = _make_wa(mock_agent)
+        result = wa.invoke("kg", thread_id="t-guardrail")
+        assert result != "No response generated."
+        assert "blocked" in result.lower() or "sorry" in result.lower()
+
+    def test_invoke_no_messages_recovers_from_state(self) -> None:
+        """When result has no messages at all, still pull answer from state."""
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = {"messages": []}
+        mock_agent.get_state.return_value = MagicMock(
+            interrupts=(),
+            values={"messages": [_make_ai_message("State answer.")]},
+        )
+        wa = _make_wa(mock_agent)
+        result = wa.invoke("kg", thread_id="t-empty")
+        assert result == "State answer."
+
+    def test_invoke_truly_empty_returns_fallback(self) -> None:
+        """When neither result nor state has an answer, return the fallback."""
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = {"messages": []}
+        mock_agent.get_state.return_value = MagicMock(
+            interrupts=(),
+            values={"messages": []},
+        )
+        wa = _make_wa(mock_agent)
+        result = wa.invoke("kg", thread_id="t-truly-empty")
+        assert result == "No response generated."
 
 
 if __name__ == "__main__":

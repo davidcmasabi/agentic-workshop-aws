@@ -100,7 +100,7 @@ def _setup_langfuse_if_keys_present(
         return None
 
     langfuse_host = _resolve_langfuse_host(env_config, harness_config)
-    return _init_langfuse_handler(env_config, langfuse_host)
+    return _init_langfuse_handler(env_config, langfuse_host, env_config.langfuse_export_timeout)
 
 
 def _resolve_langfuse_host(
@@ -128,12 +128,23 @@ def _resolve_langfuse_host(
     return host
 
 
-def _init_langfuse_handler(env_config: AgentConfig, langfuse_host: str) -> Any | None:
+def _init_langfuse_handler(
+    env_config: AgentConfig,
+    langfuse_host: str,
+    export_timeout: int,
+) -> Any | None:
     """Import and initialise the Langfuse v3 CallbackHandler.
+
+    The ``timeout`` parameter on the ``Langfuse`` client controls the HTTP read
+    timeout for OTLP span-batch exports (SDK default: 5 s). Raising it to 20 s
+    (or the configured ``LANGFUSE_EXPORT_TIMEOUT``) eliminates spurious
+    ``Read timed out`` errors on slow batches while traces still appear in
+    Langfuse.
 
     Args:
         env_config: Secrets config carrying public/secret keys.
         langfuse_host: Resolved Langfuse host URL.
+        export_timeout: HTTP read timeout in seconds passed to ``Langfuse(timeout=...)``.
 
     Returns:
         A ``CallbackHandler`` instance, or ``None`` on import/init failure.
@@ -146,9 +157,14 @@ def _init_langfuse_handler(env_config: AgentConfig, langfuse_host: str) -> Any |
             public_key=env_config.langfuse_public_key,
             secret_key=env_config.langfuse_secret_key,
             host=langfuse_host,
+            timeout=export_timeout,
         )
         handler = CallbackHandler()
-        logger.info("Langfuse tracing enabled (host=%s)", langfuse_host)
+        logger.info(
+            "Langfuse tracing enabled (host=%s, export_timeout=%ds)",
+            langfuse_host,
+            export_timeout,
+        )
         return handler
     except ImportError as exc:
         logger.warning("Langfuse v3 SDK not installed (%s); run `uv sync` to enable.", exc)

@@ -160,15 +160,20 @@ class WorkshopAgent:
         )
         payload = {"messages": [{"role": "user", "content": message}]}
         result = _invoke_agent_sync_or_async(self._agent, payload, config)
-        messages = result.get("messages", [])
 
         hitl = _detect_pending_interrupt(self._agent, config, clean_thread_id)
         if hitl:
             return _pending_interrupt_message(hitl)
 
-        if not messages:
-            return "No response generated."
-        return _content_to_text(messages[-1].content) or "No response generated."
+        text = _extract_ai_text_from_result(result)
+        if text:
+            return text
+
+        recovered = _recover_final_text_from_state(self._agent, config)
+        if recovered:
+            return recovered
+
+        return "No response generated."
 
     def stream(
         self,
@@ -322,6 +327,11 @@ class WorkshopAgent:
         This prevents the ValueError that occurs when the model emitted parallel
         gated tool calls and LangGraph expects N decisions but receives 1.
 
+        After invoking, walks result messages for the last real AIMessage text.
+        If nothing found there, falls back to persisted state via get_state().
+        If the resume triggered a second interrupt, returns the pending-approval
+        message instead of the empty fallback.
+
         Args:
             thread_id: The thread that was interrupted.
             decision: "approve" | "reject".
@@ -349,10 +359,20 @@ class WorkshopAgent:
 
         resume_command = Command(resume={"decisions": decisions})
         result = _invoke_agent_sync_or_async(self._agent, resume_command, config)
-        messages = result.get("messages", [])
-        if not messages:
-            return "No response after resume."
-        return _content_to_text(messages[-1].content) or "No response after resume."
+
+        text = _extract_ai_text_from_result(result)
+        if text:
+            return text
+
+        second_interrupt = _detect_pending_interrupt(self._agent, config, clean_thread_id)
+        if second_interrupt:
+            return _pending_interrupt_message(second_interrupt)
+
+        recovered = _recover_final_text_from_state(self._agent, config)
+        if recovered:
+            return recovered
+
+        return "No response after resume."
 
     def list_sessions(self) -> list[dict]:
         """Return all sessions from AgentCore Memory for the current user.
@@ -486,6 +506,29 @@ async def _drain_astream_events(
             if processed["type"] == "token":
                 token_parts.append(processed["content"])
             event_queue.put(processed)
+
+
+def _extract_ai_text_from_result(result: dict) -> str:
+    """Walk result messages backward to find the last AIMessage with text.
+
+    After a resume invoke, the result dict may contain ToolMessages at the
+    tail (tool ran) or no messages at all. We walk backward and return the
+    first real AI text we find, skipping non-AI message types.
+
+    Args:
+        result: The dict returned by agent.invoke / ainvoke.
+
+    Returns:
+        Last AI assistant text, or empty string if none found.
+    """
+    messages = result.get("messages", []) or []
+    for msg in reversed(messages):
+        if getattr(msg, "type", "") not in {"ai", "assistant"}:
+            continue
+        text = _content_to_text(getattr(msg, "content", ""))
+        if text and text.strip():
+            return text
+    return ""
 
 
 def _recover_final_text_from_state(agent: Any, config: dict) -> str:

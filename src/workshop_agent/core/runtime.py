@@ -193,6 +193,29 @@ def _sse_generator(facade: Any, query: str, thread_id: str) -> Generator[str, No
     yield f"data: {json.dumps({'statusCode': 200, 'response': final, 'thread_id': thread_id})}\n\n"
 
 
+def _sse_history_generator(facade: Any, thread_id: str) -> Generator[str, None, None]:
+    """SSE generator that yields ONE frame containing the chat history for a thread.
+
+    Calls facade.get_history() which deserialises checkpointer blobs into
+    ``{role, content}`` dicts via ``agent.get_state``. Datetimes and other
+    non-serialisable objects are coerced to strings via ``default=str``.
+
+    Args:
+        facade: WorkshopAgent instance with a compiled agent + checkpointer.
+        thread_id: Sanitized session/thread identifier.
+
+    Yields:
+        One SSE data frame: ``data: {"type":"history","messages":[...]}\n\n``.
+    """
+    try:
+        messages = facade.get_history(thread_id)
+    except Exception as exc:
+        logger.error("_sse_history_generator: get_history failed: %s", exc)
+        messages = []
+    payload = json.dumps({"type": "history", "messages": messages}, default=str)
+    yield f"data: {payload}\n\n"
+
+
 def _sse_resume_generator(
     facade: Any,
     thread_id: str,
@@ -248,13 +271,16 @@ def _register_agentcore_app() -> Any | None:
                 or "default"
             )
             facade = _get_facade()
-            if event.get("action") == "resume":
+            action = event.get("action")
+            if action == "resume":
                 gen = _sse_resume_generator(
                     facade,
                     thread_id,
                     decision=event.get("decision", "approve"),
                     edited_args=event.get("edited_args"),
                 )
+            elif action == "get_history":
+                gen = _sse_history_generator(facade, thread_id)
             else:
                 gen = _sse_generator(facade, event.get("prompt", ""), thread_id)
             return StreamingResponse(

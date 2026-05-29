@@ -117,6 +117,7 @@ class TestSetupTracing:
             public_key="pk-test",
             secret_key="sk-test",
             host="https://custom.langfuse.io",
+            timeout=20,
         )
 
     def test_langfuse_host_env_override_takes_precedence(self) -> None:
@@ -143,7 +144,59 @@ class TestSetupTracing:
             public_key="pk-eu",
             secret_key="sk-eu",
             host="https://cloud.eu.langfuse.com",
+            timeout=20,
         )
+
+    def test_langfuse_client_constructed_with_higher_export_timeout(self) -> None:
+        """Langfuse client is constructed with timeout=20 (not the SDK default of 5s)."""
+        env = _make_env_config(
+            langfuse_public_key="pk-test",
+            langfuse_secret_key="sk-test",
+        )
+        user = _make_user_config()
+        harness = _make_harness_config()
+        mock_langfuse_module = MagicMock()
+        mock_langchain_module = MagicMock()
+        mock_langchain_module.CallbackHandler = MagicMock(return_value=MagicMock())
+        with patch.dict(
+            "sys.modules",
+            {
+                "langfuse": mock_langfuse_module,
+                "langfuse.langchain": mock_langchain_module,
+            },
+        ):
+            setup_tracing(env, user, harness)
+        _, kwargs = mock_langfuse_module.Langfuse.call_args
+        assert "timeout" in kwargs, "Langfuse must be constructed with explicit timeout"
+        assert kwargs["timeout"] == 20, (
+            f"Expected timeout=20 (vs SDK default of 5s) to reduce noisy read-timeout errors, "
+            f"got timeout={kwargs['timeout']}"
+        )
+
+    def test_langfuse_export_timeout_env_var_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """LANGFUSE_EXPORT_TIMEOUT env var overrides the default 20s timeout."""
+        monkeypatch.setenv("LANGFUSE_EXPORT_TIMEOUT", "30")
+        env_with_keys = _make_env_config(
+            langfuse_public_key="pk-test",
+            langfuse_secret_key="sk-test",
+        )
+        mock_langfuse_module = MagicMock()
+        mock_langchain_module = MagicMock()
+        mock_langchain_module.CallbackHandler = MagicMock(return_value=MagicMock())
+        with patch.dict(
+            "sys.modules",
+            {
+                "langfuse": mock_langfuse_module,
+                "langfuse.langchain": mock_langchain_module,
+            },
+        ):
+            from workshop_agent.observability.tracing import _init_langfuse_handler
+
+            _init_langfuse_handler(env_with_keys, "https://cloud.langfuse.com", 30)
+        _, kwargs = mock_langfuse_module.Langfuse.call_args
+        assert kwargs["timeout"] == 30
 
     def test_langfuse_host_logged_at_info(self, caplog: pytest.LogCaptureFixture) -> None:
         """Resolved host and 401 region-mismatch hint appear in INFO logs."""

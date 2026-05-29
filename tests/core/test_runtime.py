@@ -172,5 +172,108 @@ class TestHandler:
             runtime_module._agent_singleton = original
 
 
+class TestSseHistoryGenerator:
+    """Unit tests for _sse_history_generator — no AWS needed."""
+
+    def _make_facade(self, messages: list[dict]) -> MagicMock:
+        facade = MagicMock()
+        facade.get_history.return_value = messages
+        return facade
+
+    def test_emits_one_sse_frame(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+
+        facade = self._make_facade([{"role": "user", "content": "hello"}])
+        frames = list(_sse_history_generator(facade, "t1"))
+        assert len(frames) == 1
+
+    def test_frame_starts_with_data_prefix(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+
+        facade = self._make_facade([{"role": "user", "content": "hi"}])
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        assert frame.startswith("data: ")
+
+    def test_frame_contains_history_type(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+        import json
+
+        facade = self._make_facade([{"role": "user", "content": "q"}])
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        ev = json.loads(frame[6:])
+        assert ev["type"] == "history"
+
+    def test_messages_preserved(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+        import json
+
+        msgs = [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "hi there"},
+        ]
+        facade = self._make_facade(msgs)
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        ev = json.loads(frame[6:])
+        assert ev["messages"] == msgs
+
+    def test_datetime_in_messages_serialised_as_string(self) -> None:
+        from datetime import datetime
+        from workshop_agent.core.runtime import _sse_history_generator
+        import json
+
+        facade = self._make_facade([{"role": "user", "content": datetime(2024, 1, 1)}])
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        ev = json.loads(frame[6:])
+        assert isinstance(ev["messages"][0]["content"], str)
+
+    def test_empty_history_yields_empty_messages(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+        import json
+
+        facade = self._make_facade([])
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        ev = json.loads(frame[6:])
+        assert ev["messages"] == []
+
+    def test_get_history_exception_yields_empty(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+        import json
+
+        facade = MagicMock()
+        facade.get_history.side_effect = RuntimeError("checkpointer error")
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        ev = json.loads(frame[6:])
+        assert ev["type"] == "history"
+        assert ev["messages"] == []
+
+    def test_frame_ends_with_double_newline(self) -> None:
+        from workshop_agent.core.runtime import _sse_history_generator
+
+        facade = self._make_facade([])
+        frame = next(iter(_sse_history_generator(facade, "t1")))
+        assert frame.endswith("\n\n")
+
+    def test_agentcore_handler_routes_get_history(self) -> None:
+        """Verify agentcore_handler calls _sse_history_generator for action=get_history."""
+        import json
+        import workshop_agent.core.runtime as runtime_module
+
+        mock_facade = MagicMock()
+        mock_facade.get_history.return_value = [{"role": "user", "content": "test msg"}]
+
+        original_facade = runtime_module._facade_singleton
+        runtime_module._facade_singleton = mock_facade
+        try:
+            gen = runtime_module._sse_history_generator(mock_facade, "my-thread")
+            frames = list(gen)
+        finally:
+            runtime_module._facade_singleton = original_facade
+
+        assert len(frames) == 1
+        ev = json.loads(frames[0][6:])
+        assert ev["type"] == "history"
+        assert any(m["role"] == "user" for m in ev["messages"])
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

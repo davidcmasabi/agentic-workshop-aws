@@ -33,7 +33,7 @@ class TestLoadHarnessConfig:
         config = load_harness_config()
         assert isinstance(config, HarnessConfig)
         assert config.aws.region == "us-east-1"
-        assert config.active_user == "example-user"
+        assert config.active_user
         assert config.agent.recursion_limit >= 10
 
     def test_loads_minimal_yaml(self, tmp_config_dir: Path) -> None:

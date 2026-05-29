@@ -204,25 +204,33 @@ def _render_session_list(agent: object) -> None:
 
 
 def _ensure_session_previews(agent: object, session_ids: list[str]) -> dict[str, str]:
-    """Lazily fetch first-user-message previews; cache in session_state forever.
+    """Lazily fetch first-user-message previews; cache in session_state by mode.
 
     Each preview is one ``get_history`` call. We only fetch sessions we haven't
     already cached, so the second render onwards costs zero API calls.
+
+    The cache is scoped to the current execution mode so that switching between
+    local and remote does not serve stale previews from the other backend.
+    Empty strings are NOT cached permanently — a blank result may be a transient
+    failure, so we retry on the next render cycle.
     """
-    cache = st.session_state.setdefault("session_previews", {})
+    mode = st.session_state.get("selected_mode", "local")
+    cache_key = f"session_previews_{mode}"
+    cache: dict[str, str] = st.session_state.setdefault(cache_key, {})
     for sid in session_ids:
         if sid in cache:
             continue
         try:
             history = agent.get_history(sid)
         except Exception:
-            cache[sid] = ""
             continue
         first_user_text = next(
             (h.get("content", "") for h in history if h.get("role") == "user"),
             "",
         )
-        cache[sid] = first_user_text.strip()
+        text = first_user_text.strip()
+        if text:
+            cache[sid] = text
     return cache
 
 
@@ -536,8 +544,11 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
 
     # Pausing for HITL is not "no answer" — don't pollute the chat with a
     # fallback bubble that hides the approval card the user is about to act on.
+    # Trigger a rerun so _render_hitl_widget can display the Approve/Reject
+    # buttons in the next pass (it already ran this pass before pending_hitl
+    # was set, so without a rerun the buttons would never appear).
     if paused_for_hitl:
-        return
+        st.rerun()
 
     if full_response.strip():
         final = full_response
@@ -1069,6 +1080,9 @@ def _render_mode_picker() -> str:
     )
     if mode != st.session_state.selected_mode:
         st.session_state.selected_mode = mode
+        # Invalidate the per-mode session-preview cache so the new agent's
+        # get_history() is called fresh (local vs remote use different backends).
+        st.session_state.pop("session_previews", None)
         st.cache_resource.clear()
         st.rerun()
     return mode

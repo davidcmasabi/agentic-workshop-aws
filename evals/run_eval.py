@@ -44,6 +44,38 @@ from workshop_agent.config.loader import (  # noqa: E402
 )
 
 # ---------------------------------------------------------------------------
+# Judge config discovery
+# ---------------------------------------------------------------------------
+
+
+def list_judge_configs() -> list[dict]:
+    """Discover all judge config YAMLs under configs/eval/ and return metadata.
+
+    Each entry has ``path`` (repo-relative string) and ``label`` (the config's
+    friendly ``name`` field, falling back to the stem).  ``judge.yaml`` /
+    "General" is always sorted first; the rest are sorted by label.
+
+    Returns:
+        List of dicts with keys ``path`` and ``label``.
+    """
+    configs_dir = _REPO_ROOT / "configs" / "eval"
+    entries: list[dict] = []
+    for yaml_path in sorted(configs_dir.glob("*.yaml")):
+        try:
+            cfg = load_judge_config(yaml_path)
+            label = cfg.name or yaml_path.stem
+        except Exception:
+            label = yaml_path.stem
+        entries.append({"path": str(yaml_path.relative_to(_REPO_ROOT)), "label": label})
+
+    def _sort_key(entry: dict) -> tuple[int, str]:
+        is_general = entry["path"].endswith("judge.yaml")
+        return (0 if is_general else 1, entry["label"])
+
+    return sorted(entries, key=_sort_key)
+
+
+# ---------------------------------------------------------------------------
 # Dataset helpers
 # ---------------------------------------------------------------------------
 

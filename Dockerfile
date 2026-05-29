@@ -17,6 +17,17 @@ FROM public.ecr.aws/docker/library/python:3.13.2-slim
 
 WORKDIR /app
 
+# System dependencies for stdio MCP servers:
+#   - Node.js + npm provide `npx` (e.g. @modelcontextprotocol/server-memory,
+#     @modelcontextprotocol/server-filesystem).
+#   - uv provides `uvx` (e.g. mcp-server-fetch).
+# Without these, stdio MCP servers fail at startup with
+# "[Errno 2] No such file or directory: 'npx'/'uvx'" and only HTTP MCP servers load.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv
+
 # Copy dependency manifest first for layer caching.
 # README.md is required because pyproject.toml declares it as the package readme.
 COPY pyproject.toml README.md ./

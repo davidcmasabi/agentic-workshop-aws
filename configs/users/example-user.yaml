@@ -41,7 +41,7 @@ human_in_the_loop:
 # message AND on the assistant's reply. Use "input" or "output" to scope to
 # one side only (cheaper, but less safe).
 guardrails:
-  apply_to: both            # input | output | both
+  apply_to: input            # input | output | both
 
 # External MCP servers to connect. Names must exist in mcp/mcp_servers.json.
 mcp_servers:

@@ -125,13 +125,19 @@ class RemoteWorkshopAgent:
         )
 
     def registry(self) -> dict:
-        # Remote runtime registry mirrors the deployed image; we surface the
-        # configured names only so the UI can render something useful.
-        return {
-            "tools": [],
-            "mcps": list(self._user.mcp_servers),
-            "skills": [],
-        }
+        """Return the deployed image's registry, derived from the same config.
+
+        The remote runtime is built from this repo's config/tools/skills, so we
+        reuse get_registry_info to surface accurate tool/MCP/skill names rather
+        than empty stubs — the deployed sidebar then matches what actually loads.
+
+        Returns:
+            Dict with tools, mcps, and skills keys.
+        """
+        from workshop_agent.extensions.registry import get_registry_info
+
+        info = get_registry_info(self._user, self._harness)
+        return {"tools": info.tools, "mcps": info.mcps, "skills": info.skills}
 
     def resume_after_hitl(
         self,

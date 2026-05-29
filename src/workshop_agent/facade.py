@@ -58,6 +58,7 @@ def _content_to_text(content: Any) -> str:
         return "".join(parts)
     return str(content)
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -125,9 +126,7 @@ class WorkshopAgent:
         langfuse_handler = setup_tracing(env_config, user_config, harness_config)
 
         tools = build_tool_list(user_config, harness_config)
-        compiled = create_agent(
-            env_config, user_config, harness_config, tools, model_override
-        )
+        compiled = create_agent(env_config, user_config, harness_config, tools, model_override)
 
         logger.info(
             "WorkshopAgent ready: user=%s model=%s",
@@ -143,26 +142,33 @@ class WorkshopAgent:
 
         actor_id is derived from the WORKSHOP_USER env var.
         Both configurable and metadata receive actor_id (dual-write rule).
+        When the graph pauses for HITL, returns a descriptive pending message
+        instead of "No response generated."
 
         Args:
             message: User message.
             thread_id: Session / conversation identifier.
 
         Returns:
-            Final assistant response string.
+            Final assistant response string, or a pending-approval message.
         """
-        from workshop_agent.core.runtime import invoke_agent
-
         actor_id = sanitize_id(self._user.user_name)
+        clean_thread_id = sanitize_id(thread_id)
         recursion_limit = self._harness.agent.recursion_limit
-        return invoke_agent(
-            self._agent,
-            message,
-            thread_id=thread_id,
-            actor_id=actor_id,
-            recursion_limit=recursion_limit,
-            callbacks=self._callbacks(),
+        config = _build_config(
+            clean_thread_id, actor_id, recursion_limit, callbacks=self._callbacks()
         )
+        payload = {"messages": [{"role": "user", "content": message}]}
+        result = _invoke_agent_sync_or_async(self._agent, payload, config)
+        messages = result.get("messages", [])
+
+        hitl = _detect_pending_interrupt(self._agent, config, clean_thread_id)
+        if hitl:
+            return _pending_interrupt_message(hitl)
+
+        if not messages:
+            return "No response generated."
+        return _content_to_text(messages[-1].content) or "No response generated."
 
     def stream(
         self,
@@ -207,8 +213,12 @@ class WorkshopAgent:
             try:
                 loop.run_until_complete(
                     _drain_astream_events(
-                        self._agent, message, config, clean_thread_id,
-                        event_queue, token_parts,
+                        self._agent,
+                        message,
+                        config,
+                        clean_thread_id,
+                        event_queue,
+                        token_parts,
                     )
                 )
                 hitl = _detect_pending_interrupt(self._agent, config, clean_thread_id)
@@ -307,6 +317,11 @@ class WorkshopAgent:
     ) -> str:
         """Resume an agent interrupted by a HITL approval request.
 
+        Reads the current interrupt state to determine how many hanging tool
+        calls are pending and builds a matching number of decision entries.
+        This prevents the ValueError that occurs when the model emitted parallel
+        gated tool calls and LangGraph expects N decisions but receives 1.
+
         Args:
             thread_id: The thread that was interrupted.
             decision: "approve" | "reject".
@@ -319,18 +334,20 @@ class WorkshopAgent:
 
         actor_id = sanitize_id(self._user.user_name)
         clean_thread_id = sanitize_id(thread_id)
-
-        payload: dict = {"type": decision}
-        if edited_args is not None:
-            payload["args"] = edited_args
-
         config = _build_config(
             clean_thread_id,
             actor_id,
             self._harness.agent.recursion_limit,
             callbacks=self._callbacks(),
         )
-        resume_command = Command(resume={"decisions": [payload]})
+
+        pending_count = _get_pending_decision_count(self._agent, config)
+        single_decision: dict = {"type": decision}
+        if edited_args is not None:
+            single_decision["args"] = edited_args
+        decisions = [single_decision] * pending_count
+
+        resume_command = Command(resume={"decisions": decisions})
         result = _invoke_agent_sync_or_async(self._agent, resume_command, config)
         messages = result.get("messages", [])
         if not messages:
@@ -553,13 +570,72 @@ def _detect_pending_interrupt(
 
     interrupt_value = interrupts[0].value
     tool_name, tool_args = _extract_interrupt_tool_call(interrupt_value)
+    pending_count = _count_pending_tool_calls(interrupt_value)
 
     return {
         "type": "hitl_approval",
         "tool_name": tool_name,
         "tool_args": tool_args,
         "thread_id": thread_id,
+        "pending_count": pending_count,
     }
+
+
+def _get_pending_decision_count(agent: Any, config: dict) -> int:
+    """Return the number of decisions required to resume the interrupted graph.
+
+    Reads the current interrupt state and counts action_requests to determine
+    how many parallel gated tool calls are hanging.
+
+    Args:
+        agent: Compiled LangGraph agent with a checkpointer.
+        config: LangGraph run config with thread_id in configurable.
+
+    Returns:
+        Number of decisions needed (minimum 1).
+    """
+    try:
+        state = agent.get_state(config)
+    except Exception as exc:
+        logger.warning("get_state failed in resume: %s", exc)
+        return 1
+
+    interrupts = getattr(state, "interrupts", ()) or ()
+    if not interrupts:
+        return 1
+    return _count_pending_tool_calls(interrupts[0].value)
+
+
+def _count_pending_tool_calls(value: Any) -> int:
+    """Return the number of hanging tool calls in an interrupt value.
+
+    Args:
+        value: The raw interrupt value dict from get_state().interrupts.
+
+    Returns:
+        Count of action_requests (minimum 1).
+    """
+    if not isinstance(value, dict):
+        return 1
+    action_requests = value.get("action_requests")
+    if isinstance(action_requests, list) and action_requests:
+        return len(action_requests)
+    return 1
+
+
+def _pending_interrupt_message(interrupt_event: dict) -> str:
+    """Format a user-facing message for a pending HITL interrupt.
+
+    Args:
+        interrupt_event: The hitl_approval event dict from _detect_pending_interrupt.
+
+    Returns:
+        Human-readable string describing the pending approval.
+    """
+    tool_name = interrupt_event.get("tool_name", "unknown")
+    tool_args = interrupt_event.get("tool_args", {})
+    args_str = f"({tool_args})" if tool_args else "()"
+    return f"Awaiting approval to run: {tool_name}{args_str}. Approve or reject to continue."
 
 
 def _extract_interrupt_tool_call(value: Any) -> tuple[str, dict]:

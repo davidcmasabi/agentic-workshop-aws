@@ -68,9 +68,7 @@ def _get_agent(model_override: str | None = None) -> Any:
     setup_tracing(env_config, user_config, harness_config)
 
     tools = build_tool_list(user_config, harness_config)
-    _agent_singleton = create_agent(
-        env_config, user_config, harness_config, tools, model_override
-    )
+    _agent_singleton = create_agent(env_config, user_config, harness_config, tools, model_override)
     return _agent_singleton
 
 
@@ -101,7 +99,12 @@ def invoke_agent(
     thread_id = sanitize_id(thread_id)
     actor_id = sanitize_id(actor_id)
 
-    from workshop_agent.facade import _invoke_agent_sync_or_async
+    from workshop_agent.facade import (
+        _content_to_text,
+        _detect_pending_interrupt,
+        _invoke_agent_sync_or_async,
+        _pending_interrupt_message,
+    )
 
     payload = {"messages": [{"role": "user", "content": query}]}
     config: dict = {
@@ -112,11 +115,14 @@ def invoke_agent(
     if callbacks:
         config["callbacks"] = callbacks
     result = _invoke_agent_sync_or_async(agent, payload, config)
+
+    hitl = _detect_pending_interrupt(agent, config, thread_id)
+    if hitl:
+        return _pending_interrupt_message(hitl)
+
     messages = result.get("messages", [])
     if not messages:
         return "No response generated."
-    from workshop_agent.facade import _content_to_text
-
     return _content_to_text(messages[-1].content) or "No response generated."
 
 

@@ -121,6 +121,7 @@ def _init_session_state() -> None:
         "eval_running": False,
         "eval_agent_model": None,
         "eval_judge_model": "sonnet-4.6",
+        "eval_judge_config": "configs/eval/judge.yaml",
         "eval_mode": "local",
         "active_tab": "Chat",
     }
@@ -506,7 +507,13 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
             elif event_type == "hitl_approval":
                 st.session_state.pending_hitl = event
                 paused_for_hitl = True
-                token_container.markdown(full_response or "_Waiting for your approval..._")
+                if full_response.strip():
+                    st.session_state.messages.append(
+                        {"role": "assistant", "content": full_response}
+                    )
+                    token_container.markdown(full_response)
+                else:
+                    token_container.empty()
                 break
 
             elif event_type == "final_answer":
@@ -717,14 +724,16 @@ def _run_evaluation_and_store(
     agent_model_override: str | None,
     judge_model_override: str | None,
     dataset_override: str | None,
+    judge_config_path: str = "configs/eval/judge.yaml",
     mode: str = "local",
 ) -> None:
     """Run the evaluation and store the result in session state.
 
     Args:
         agent_model_override: Model alias to test, or None for user-config default.
-        judge_model_override: Model alias for the judge, or None for judge.yaml default.
-        dataset_override: Path to a dataset YAML, or None for judge.yaml's default.
+        judge_model_override: Model alias for the judge, or None for judge config default.
+        dataset_override: Path to a dataset YAML, or None to use the judge config's default.
+        judge_config_path: Repo-relative path to the judge config YAML.
         mode: "local" or "remote" — which agent backend to evaluate.
     """
     sys.path.insert(0, str(_REPO_ROOT))
@@ -732,6 +741,7 @@ def _run_evaluation_and_store(
 
     try:
         summary = run_evaluation(
+            judge_config_path=judge_config_path,
             agent_model_override=agent_model_override,
             judge_model_override=judge_model_override,
             dataset_override=dataset_override,
@@ -787,11 +797,53 @@ def _render_eval_model_pickers() -> tuple[str, str]:
     return agent_model, judge_model
 
 
+def _render_eval_judge_config_picker() -> str:
+    """Render the judge config dropdown listing all configs/eval/*.yaml files.
+
+    Persists the selection to ``st.session_state.eval_judge_config`` and
+    returns the repo-relative path of the selected judge config.
+
+    Returns:
+        Repo-relative path to the selected judge config YAML.
+    """
+    sys.path.insert(0, str(_REPO_ROOT))
+    from evals.run_eval import list_judge_configs
+
+    configs = list_judge_configs()
+    if not configs:
+        st.caption("No judge configs found under `configs/eval/`.")
+        return "configs/eval/judge.yaml"
+
+    labels = [c["label"] for c in configs]
+    paths = [c["path"] for c in configs]
+
+    current_path = st.session_state.eval_judge_config
+    try:
+        current_index = paths.index(current_path)
+    except ValueError:
+        current_index = 0
+
+    chosen_label = st.selectbox(
+        "Judge config",
+        options=labels,
+        index=current_index,
+        key="eval_judge_config_picker",
+        help=(
+            "Which evaluation rubric (criteria + pass threshold) to use. "
+            "Each config in `configs/eval/` defines a different set of scoring criteria "
+            "and points at its default dataset."
+        ),
+    )
+    chosen_path = paths[labels.index(chosen_label)]
+    st.session_state.eval_judge_config = chosen_path
+    return chosen_path
+
+
 def _render_eval_dataset_picker() -> str | None:
     """Render a dataset picker listing every YAML file under evals/datasets/.
 
     Returns the chosen dataset path (relative to repo root) or ``None`` to fall
-    back to whatever ``configs/eval/judge.yaml`` references.
+    back to whichever dataset the selected judge config references.
     """
     datasets_dir = _REPO_ROOT / "evals" / "datasets"
     options: list[str] = []
@@ -803,8 +855,8 @@ def _render_eval_dataset_picker() -> str | None:
         st.caption("No datasets found under `evals/datasets/`.")
         return None
 
-    label_for_default = "(use judge.yaml default)"
-    choices = [label_for_default, *options]
+    sentinel = "(use this judge's default dataset)"
+    choices = [sentinel, *options]
 
     chosen = st.selectbox(
         "Question set",
@@ -812,12 +864,13 @@ def _render_eval_dataset_picker() -> str | None:
         index=0,
         key="eval_dataset_picker",
         help=(
-            "Which dataset of test questions to ask the agent. Each YAML file "
-            "is a list of cases (`id`, `input`, `expected`). Drop your own "
-            "files under `evals/datasets/` to add them here."
+            "Which dataset of test questions to ask the agent. "
+            "Datasets live in `evals/datasets/` — each is a YAML list of cases "
+            "(`id`, `input`, `expected`). Select the sentinel to use whatever "
+            "dataset the chosen judge config specifies."
         ),
     )
-    return None if chosen == label_for_default else chosen
+    return None if chosen == sentinel else chosen
 
 
 _EVAL_MODE_OPTIONS = ["local", "remote"]
@@ -849,14 +902,15 @@ def _render_eval_mode_picker() -> str:
     return mode
 
 
-def _build_eval_description(mode: str) -> str:
+def _build_eval_description(mode: str, judge_config_label: str = "General") -> str:
     """Build the introductory description for the evaluation tab.
 
     Args:
         mode: Selected evaluation mode ("local" or "remote").
+        judge_config_label: Friendly name of the currently selected judge config.
 
     Returns:
-        Markdown description string reflecting the current mode.
+        Markdown description string reflecting the current mode and judge config.
     """
     if mode == "remote":
         target = "**remote** deployed AgentCore Runtime"
@@ -864,14 +918,19 @@ def _build_eval_description(mode: str) -> str:
         target = "**local** agent (in this Streamlit process)"
     return (
         f"This evaluation tests the {target}. "
-        "The *judge config* `configs/eval/judge.yaml` defines the **rubric** "
-        "(criteria + pass threshold) and points at a **dataset** file under "
-        "`evals/datasets/` — that dataset holds the actual test questions. "
-        "Pick a dataset, the model under test, and the judge model below."
+        f"The selected judge config **{judge_config_label}** defines the scoring rubric "
+        "(criteria + pass threshold) and specifies a default question set from "
+        "`evals/datasets/`. You can override the question set below."
     )
 
 
-def _build_eval_caption(agent_model: str, judge_model: str, dataset_short: str, mode: str) -> str:
+def _build_eval_caption(
+    agent_model: str,
+    judge_model: str,
+    dataset_short: str,
+    mode: str,
+    judge_config_label: str = "General",
+) -> str:
     """Build the caption shown below the pickers.
 
     Args:
@@ -879,6 +938,7 @@ def _build_eval_caption(agent_model: str, judge_model: str, dataset_short: str, 
         judge_model: Model alias used as judge.
         dataset_short: Short name for the dataset file.
         mode: "local" or "remote".
+        judge_config_label: Friendly name of the selected judge config.
 
     Returns:
         Caption string.
@@ -887,10 +947,11 @@ def _build_eval_caption(agent_model: str, judge_model: str, dataset_short: str, 
     agent_label = _MODEL_LABELS.get(agent_model, agent_model)
     judge_label = _MODEL_LABELS.get(judge_model, judge_model)
     return (
-        f"Will test **{agent_label}**, "
-        f"judged by **{judge_label}**, "
-        f"on questions from `{dataset_short}`, "
-        f"via **{mode_label}**."
+        f"Rubric: **{judge_config_label}** · "
+        f"Testing: **{agent_label}** · "
+        f"Judge: **{judge_label}** · "
+        f"Dataset: `{dataset_short}` · "
+        f"Mode: **{mode_label}**."
     )
 
 
@@ -922,13 +983,25 @@ def _render_eval_tab() -> None:
 
     mode = _render_eval_mode_picker()
 
-    st.markdown(_build_eval_description(mode))
-
     agent_model, judge_model = _render_eval_model_pickers()
+    judge_config_path = _render_eval_judge_config_picker()
     dataset_path = _render_eval_dataset_picker()
 
-    dataset_short = Path(dataset_path).name if dataset_path else "judge.yaml default"
-    st.caption(_build_eval_caption(agent_model, judge_model, dataset_short, mode))
+    sys.path.insert(0, str(_REPO_ROOT))
+    from evals.run_eval import list_judge_configs
+
+    judge_configs = list_judge_configs()
+    judge_config_label = next(
+        (c["label"] for c in judge_configs if c["path"] == judge_config_path),
+        Path(judge_config_path).stem,
+    )
+
+    st.markdown(_build_eval_description(mode, judge_config_label))
+
+    dataset_short = Path(dataset_path).name if dataset_path else f"{judge_config_label} default"
+    st.caption(
+        _build_eval_caption(agent_model, judge_model, dataset_short, mode, judge_config_label)
+    )
 
     col_run, col_clear = st.columns([2, 1])
     with col_run:
@@ -950,7 +1023,13 @@ def _render_eval_tab() -> None:
             "Running evaluation — this may take a minute or two while the agent "
             "answers each question and the grader scores each response..."
         ):
-            _run_evaluation_and_store(agent_model, judge_model, dataset_path, mode=mode)
+            _run_evaluation_and_store(
+                agent_model,
+                judge_model,
+                dataset_path,
+                judge_config_path=judge_config_path,
+                mode=mode,
+            )
         st.rerun()
 
     summary = st.session_state.eval_summary

@@ -56,45 +56,45 @@ class TestSanitizeId:
         assert result[0].isalnum()
 
 
+def _make_mock_agent(content: str | None = "ok") -> MagicMock:
+    """Build a mock agent with no pending interrupt and an optional message."""
+    mock_agent = MagicMock()
+    if content is not None:
+        mock_message = MagicMock()
+        mock_message.content = content
+        mock_agent.invoke.return_value = {"messages": [mock_message]}
+    else:
+        mock_agent.invoke.return_value = {"messages": []}
+    mock_agent.get_state.return_value = MagicMock(interrupts=())
+    return mock_agent
+
+
 class TestInvokeAgent:
     def test_returns_last_message_content(self) -> None:
-        mock_message = MagicMock()
-        mock_message.content = "Hello, I can help with that."
-        mock_agent = MagicMock()
-        mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent = _make_mock_agent("Hello, I can help with that.")
         result = invoke_agent(mock_agent, "Hello", thread_id="t1", actor_id="user1")
         assert result == "Hello, I can help with that."
 
     def test_empty_messages_returns_no_response(self) -> None:
-        mock_agent = MagicMock()
-        mock_agent.invoke.return_value = {"messages": []}
+        mock_agent = _make_mock_agent(None)
         result = invoke_agent(mock_agent, "Hello")
         assert result == "No response generated."
 
     def test_dual_write_actor_id(self) -> None:
-        mock_message = MagicMock()
-        mock_message.content = "ok"
-        mock_agent = MagicMock()
-        mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent = _make_mock_agent("ok")
         invoke_agent(mock_agent, "test", thread_id="t1", actor_id="alice")
         call_config = mock_agent.invoke.call_args[1]["config"]
         assert call_config["configurable"]["actor_id"] == "alice"
         assert call_config["metadata"]["actor_id"] == "alice"
 
     def test_recursion_limit_passed(self) -> None:
-        mock_message = MagicMock()
-        mock_message.content = "ok"
-        mock_agent = MagicMock()
-        mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent = _make_mock_agent("ok")
         invoke_agent(mock_agent, "q", recursion_limit=500)
         call_config = mock_agent.invoke.call_args[1]["config"]
         assert call_config["recursion_limit"] == 500
 
     def test_thread_id_sanitized(self) -> None:
-        mock_message = MagicMock()
-        mock_message.content = "ok"
-        mock_agent = MagicMock()
-        mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent = _make_mock_agent("ok")
         invoke_agent(mock_agent, "q", thread_id="unsafe:thread/id")
         call_config = mock_agent.invoke.call_args[1]["config"]
         thread_id = call_config["configurable"]["thread_id"]
@@ -104,16 +104,28 @@ class TestInvokeAgent:
     def test_missing_messages_key_returns_no_response(self) -> None:
         mock_agent = MagicMock()
         mock_agent.invoke.return_value = {}
+        mock_agent.get_state.return_value = MagicMock(interrupts=())
         result = invoke_agent(mock_agent, "test")
         assert result == "No response generated."
+
+    def test_surfaces_pending_interrupt_message(self) -> None:
+        """Bug 1 fix: invoke_agent returns interrupt message instead of 'No response generated.'"""
+        mock_interrupt = MagicMock()
+        mock_interrupt.value = {
+            "action_requests": [{"name": "delete_file", "args": {"path": "/tmp/x"}}],
+            "review_configs": [],
+        }
+        mock_agent = MagicMock()
+        mock_agent.invoke.return_value = {"messages": []}
+        mock_agent.get_state.return_value = MagicMock(interrupts=(mock_interrupt,))
+        result = invoke_agent(mock_agent, "Delete /tmp/x")
+        assert result != "No response generated."
+        assert "delete_file" in result
 
 
 class TestHandler:
     def test_successful_invoke(self) -> None:
-        mock_agent = MagicMock()
-        mock_message = MagicMock()
-        mock_message.content = "Test response."
-        mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent = _make_mock_agent("Test response.")
 
         import workshop_agent.core.runtime as runtime_module
 
@@ -142,10 +154,7 @@ class TestHandler:
             runtime_module._agent_singleton = original
 
     def test_thread_id_priority_event_over_context(self) -> None:
-        mock_agent = MagicMock()
-        mock_message = MagicMock()
-        mock_message.content = "ok"
-        mock_agent.invoke.return_value = {"messages": [mock_message]}
+        mock_agent = _make_mock_agent("ok")
         mock_context = MagicMock()
         mock_context.session_id = "context-session"
 

@@ -58,7 +58,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Stream tokens as they arrive.",
     )
 
-    subparsers.add_parser("list", help="List all sessions.")
+    subparsers.add_parser(
+        "list",
+        help="Show everything loaded: tools, MCP servers, skills, and sessions.",
+    )
 
     return parser
 
@@ -187,7 +190,10 @@ def _handle_hitl_event(agent: object, event: dict, thread_id: str) -> None:
 
 
 def _run_list(agent: object) -> None:
-    """List and print all sessions for the current user.
+    """Print everything loaded for this user: tools, MCPs, skills, sessions.
+
+    This mirrors the "What this agent can do" sidebar in the Streamlit UI so
+    workshop participants can verify their config from the terminal.
 
     Args:
         agent: WorkshopAgent instance.
@@ -195,14 +201,68 @@ def _run_list(agent: object) -> None:
     from workshop_agent import WorkshopAgent
 
     assert isinstance(agent, WorkshopAgent)
+
+    _print_registry(agent)
+    _print_sessions(agent)
+
+
+def _print_registry(agent: object) -> None:
+    """Print the tools / MCPs / skills currently wired into the agent."""
+    try:
+        registry = agent.registry()
+    except Exception as exc:
+        print(f"Registry unavailable: {exc}\n")
+        return
+
+    tools = registry.get("tools", [])
+    mcps = registry.get("mcps", [])
+    skills = registry.get("skills", [])
+
+    print("Built-in tools:")
+    if tools:
+        for t in tools:
+            print(f"  - {t}")
+    else:
+        print("  (none)")
+
+    print("\nConnected services (MCP):")
+    if mcps:
+        for m in mcps:
+            print(f"  - {m}")
+    else:
+        print("  (none)")
+
+    print("\nSkills:")
+    if skills:
+        for s in skills:
+            name = s.get("name", "?") if isinstance(s, dict) else str(s)
+            desc = s.get("description", "") if isinstance(s, dict) else ""
+            print(f"  - {name}" + (f" — {desc}" if desc else ""))
+    else:
+        print("  (none)")
+    print()
+
+
+def _print_sessions(agent: object) -> None:
+    """Print all saved sessions for the current user."""
     sessions = agent.list_sessions()
     if not sessions:
         print("No sessions found (or AgentCore memory not configured).")
         return
 
-    print(f"Found {len(sessions)} session(s):\n")
+    print(f"Found {len(sessions)} session(s):")
     for session in sessions:
-        session_id = session.get("session_id") or session.get("id") or str(session)
+        if isinstance(session, str):
+            session_id = session
+        elif isinstance(session, dict):
+            session_id = (
+                session.get("session_id")
+                or session.get("sessionId")
+                or session.get("id")
+                or str(session)
+            )
+        else:
+            session_id = str(session)
         print(f"  - {session_id}")
 
 

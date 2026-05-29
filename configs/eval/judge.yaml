@@ -4,6 +4,10 @@
 #  then click "Run evaluation" in the Streamlit UI (Evaluation tab).
 # ============================================================
 
+# Friendly name + description shown in the Evaluation tab's "Judge config" dropdown.
+name: General
+description: Everyday quality rubric — helpfulness, accuracy, and safety on normal questions.
+
 # The list of test questions to ask the agent.
 dataset: evals/datasets/example.yaml
 

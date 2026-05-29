@@ -103,7 +103,9 @@ def build_model(
     from langchain.chat_models import init_chat_model
 
     model_id = resolve_model_id(model_alias)
-    boto_config = Config(retries={"max_attempts": 5, "mode": "standard"})
+    boto_config = Config(
+        retries={"max_attempts": 5, "mode": "standard"}, max_pool_connections=50
+    )
     logger.info("Building primary model: %s -> %s", model_alias, model_id)
     # NOTE: stream_usage=True is NOT supported by the installed langchain-aws
     # (ChatBedrockConverse has no stream_usage field as of langchain-aws==1.4.3).
@@ -143,7 +145,9 @@ def build_fallback_model(
     from langchain.chat_models import init_chat_model
 
     fallback_id = resolve_fallback_id(model_alias, models_config=models_config)
-    boto_config = Config(retries={"max_attempts": 5, "mode": "standard"})
+    boto_config = Config(
+        retries={"max_attempts": 5, "mode": "standard"}, max_pool_connections=50
+    )
     logger.info("Building fallback model: %s", fallback_id)
     return init_chat_model(
         fallback_id,

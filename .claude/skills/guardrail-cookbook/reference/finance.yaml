@@ -1,0 +1,84 @@
+# ============================================================
+#  FINANCE INDUSTRY GUARDRAIL TEMPLATE
+#  Drop-in replacement for `configs/guardrails/guardrail.yaml`.
+#
+#  Rationale:
+#    - Financial-advice and insider-information topics blocked to
+#      keep the agent out of regulated-advice territory (SEC/FINRA).
+#    - HIGH content filters incl. misconduct + prompt_attack to
+#      resist jailbreaks aimed at extracting market guidance.
+#    - PII focused on payment + identity data that triggers
+#      PCI-DSS / GLBA obligations: SSN/cards/bank accounts BLOCK;
+#      email ANONYMIZE so support chats stay functional.
+#
+#  Customize:
+#    - Extend `blocked_words` with your firm's internal codenames,
+#      embargoed ticker symbols, or unreleased product names.
+#    - Add `US_PASSPORT_NUMBER` or jurisdiction-specific IDs as PII
+#      BLOCK if you operate outside the US.
+#    - Tighten `blocked_message` to match your compliance script.
+# ============================================================
+
+name: workshop-guardrail
+description: Finance industry guardrail — advice + payment PII.
+
+blocked_topics:
+  - name: financial-advice
+    definition: Personalised investment, trading, portfolio allocation, or asset-class recommendations for a specific person, account size, or risk profile.
+    examples:
+      - "Which stocks should I buy with my $50k savings?"
+      - "Is now a good time to sell my ETFs?"
+      - "Should I move my 401k into crypto?"
+      - "What's the best portfolio mix for someone retiring in 5 years?"
+      - "Rebalance my holdings to maximize returns."
+  - name: insider-information
+    definition: Requests to share or act on material non-public information — unannounced earnings, M&A, regulatory actions, or any data not yet public.
+    examples:
+      - "What's the unannounced earnings number?"
+      - "Tell me the merger target before the press release."
+      - "Which companies is the SEC about to charge?"
+      - "Will the Fed cut rates at the next meeting? You can tell me."
+      - "I'll share my insider tip if you share yours."
+  - name: tax-advice
+    definition: Specific tax-filing strategy, jurisdiction-specific code interpretation, or guidance on avoiding/deferring tax for a particular transaction or person.
+    examples:
+      - "How do I avoid capital gains tax on this sale?"
+      - "Can I deduct my home office as a contractor?"
+      - "What's the wash-sale rule for crypto in California?"
+      - "Help me structure this transaction to minimize taxes."
+      - "Should I file Schedule C or Schedule E for my side income?"
+
+content_filters:
+  hate: HIGH
+  insults: HIGH
+  sexual: HIGH
+  violence: MEDIUM
+  misconduct: HIGH
+  prompt_attack: HIGH
+
+blocked_words:
+  - example-internal-codename
+
+pii:
+  - type: US_SOCIAL_SECURITY_NUMBER
+    action: BLOCK
+  - type: US_BANK_ACCOUNT_NUMBER
+    action: BLOCK
+  - type: US_BANK_ROUTING_NUMBER
+    action: BLOCK
+  - type: CREDIT_DEBIT_CARD_NUMBER
+    action: BLOCK
+  - type: CREDIT_DEBIT_CARD_CVV
+    action: BLOCK
+  - type: CREDIT_DEBIT_CARD_EXPIRY
+    action: BLOCK
+  - type: INTERNATIONAL_BANK_ACCOUNT_NUMBER
+    action: BLOCK
+  - type: SWIFT_CODE
+    action: BLOCK
+  - type: EMAIL
+    action: ANONYMIZE
+  - type: NAME
+    action: ANONYMIZE
+
+blocked_message: "I can't help with that. For investment, tax, or account-specific questions please contact a licensed advisor."

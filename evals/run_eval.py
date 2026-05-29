@@ -16,6 +16,7 @@ Usage (Python):
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
@@ -41,6 +42,38 @@ from evals.judges.judge import judge_case  # noqa: E402
 from workshop_agent.config.loader import (  # noqa: E402
     load_judge_config,
 )
+
+# ---------------------------------------------------------------------------
+# Judge config discovery
+# ---------------------------------------------------------------------------
+
+
+def list_judge_configs() -> list[dict]:
+    """Discover all judge config YAMLs under configs/eval/ and return metadata.
+
+    Each entry has ``path`` (repo-relative string) and ``label`` (the config's
+    friendly ``name`` field, falling back to the stem).  ``judge.yaml`` /
+    "General" is always sorted first; the rest are sorted by label.
+
+    Returns:
+        List of dicts with keys ``path`` and ``label``.
+    """
+    configs_dir = _REPO_ROOT / "configs" / "eval"
+    entries: list[dict] = []
+    for yaml_path in sorted(configs_dir.glob("*.yaml")):
+        try:
+            cfg = load_judge_config(yaml_path)
+            label = cfg.name or yaml_path.stem
+        except Exception:
+            label = yaml_path.stem
+        entries.append({"path": str(yaml_path.relative_to(_REPO_ROOT)), "label": label})
+
+    def _sort_key(entry: dict) -> tuple[int, str]:
+        is_general = entry["path"].endswith("judge.yaml")
+        return (0 if is_general else 1, entry["label"])
+
+    return sorted(entries, key=_sort_key)
+
 
 # ---------------------------------------------------------------------------
 # Dataset helpers
@@ -110,10 +143,7 @@ def _aggregate_criterion_scores(
             name = score_entry.get("criterion", "")
             if name in totals:
                 totals[name].append(float(score_entry.get("score", 0)))
-    return {
-        name: round(sum(vals) / len(vals), 2) if vals else 0.0
-        for name, vals in totals.items()
-    }
+    return {name: round(sum(vals) / len(vals), 2) if vals else 0.0 for name, vals in totals.items()}
 
 
 def _build_summary(
@@ -134,9 +164,7 @@ def _build_summary(
         Summary dict with overall stats and pass/fail verdict.
     """
     overall_avg = round(
-        sum(criterion_averages.values()) / len(criterion_averages)
-        if criterion_averages
-        else 0.0,
+        sum(criterion_averages.values()) / len(criterion_averages) if criterion_averages else 0.0,
         2,
     )
     passed = overall_avg >= pass_threshold
@@ -325,15 +353,32 @@ def _judge_single_case(
     }
 
 
-def _build_agent() -> Any:
-    """Build and return a WorkshopAgent instance for evaluation.
+def _build_agent(model_override: str | None = None, mode: str = "local") -> Any:
+    """Build and return an agent instance for evaluation.
+
+    Args:
+        model_override: Optional model alias (haiku | nova-lite | sonnet-4.6)
+            that overrides the configured ``model_alias`` in user yaml. ``None``
+            falls back to the configured model. Ignored when mode is "remote".
+        mode: "local" for in-process WorkshopAgent; "remote" for deployed
+            AgentCore Runtime via RemoteWorkshopAgent.
 
     Returns:
-        Ready-to-use WorkshopAgent instance.
+        Ready-to-use agent instance.
     """
+    if mode == "remote":
+        if model_override:
+            logger.info(
+                "model_override=%r is ignored in remote mode (deployed model is fixed)",
+                model_override,
+            )
+        from workshop_agent.remote import RemoteWorkshopAgent
+
+        return RemoteWorkshopAgent.from_env()
+
     from workshop_agent import WorkshopAgent
 
-    return WorkshopAgent.from_env()
+    return WorkshopAgent.from_env(model_override=model_override or None)
 
 
 def _run_case_with_error_handling(
@@ -379,38 +424,82 @@ def _run_case_with_error_handling(
         }
 
 
+async def _process_all_cases_async(
+    dataset: list[dict],
+    criteria: list[dict],
+    judge_model_id: str,
+    agent_model_override: str | None = None,
+    mode: str = "local",
+) -> list[dict]:
+    """Async core: run cases concurrently using asyncio + semaphore.
+
+    Both the agent ``invoke`` and the sync judge call are wrapped via
+    ``asyncio.to_thread`` inside ``_run_case_with_error_handling``, so we
+    schedule them as coroutines and cap concurrency with a semaphore.
+
+    Args:
+        dataset: List of case dicts from the dataset file.
+        criteria: Criteria list from judge.yaml.
+        judge_model_id: Model alias or Bedrock ID for the judge.
+        agent_model_override: Optional agent model alias override.
+        mode: "local" or "remote" — passed to _build_agent.
+
+    Returns:
+        List of per-case result dicts in dataset order.
+    """
+    agent = _build_agent(model_override=agent_model_override, mode=mode)
+    run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+
+    max_workers = int(os.environ.get("EVAL_MAX_WORKERS", "10"))
+    max_workers = max(1, min(max_workers, len(dataset))) if dataset else 1
+    semaphore = asyncio.Semaphore(max_workers)
+
+    async def _run_one(i: int, case: dict) -> dict:
+        case_id = str(case.get("id", f"case-{i}"))
+        thread_id = f"eval-{run_ts}-{case_id}"
+        async with semaphore:
+            logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
+            return await asyncio.to_thread(
+                _run_case_with_error_handling,
+                case,
+                case_id,
+                thread_id,
+                agent,
+                criteria,
+                judge_model_id,
+            )
+
+    tasks = [_run_one(i, case) for i, case in enumerate(dataset)]
+    return await asyncio.gather(*tasks)
+
+
 def _process_all_cases(
     dataset: list[dict],
     criteria: list[dict],
     judge_model_id: str,
+    agent_model_override: str | None = None,
+    mode: str = "local",
 ) -> list[dict]:
     """Run every dataset case through the agent and then the judge.
 
-    Builds the WorkshopAgent once and reuses it across all cases to avoid
-    repeated construction overhead.
+    Sync wrapper around the asyncio-based implementation. Concurrency is
+    controlled by the ``EVAL_MAX_WORKERS`` env var (default: 10) and enforced
+    via an ``asyncio.Semaphore``. The per-case worker (sync agent + sync judge)
+    is dispatched onto a thread via ``asyncio.to_thread``.
 
     Args:
-        dataset: List of case dicts from the JSONL file.
+        dataset: List of case dicts from the dataset file.
         criteria: Criteria list from judge.yaml.
         judge_model_id: Model alias or Bedrock ID for the judge.
+        agent_model_override: Optional agent model alias override.
+        mode: "local" or "remote" — controls which agent backend is used.
 
     Returns:
-        List of per-case result dicts.
+        List of per-case result dicts in dataset order.
     """
-    agent = _build_agent()
-    results = []
-    run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-
-    for i, case in enumerate(dataset):
-        case_id = str(case.get("id", f"case-{i}"))
-        thread_id = f"eval-{run_ts}-{case_id}"
-        logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
-        result = _run_case_with_error_handling(
-            case, case_id, thread_id, agent, criteria, judge_model_id
-        )
-        results.append(result)
-
-    return results
+    return asyncio.run(
+        _process_all_cases_async(dataset, criteria, judge_model_id, agent_model_override, mode=mode)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +509,10 @@ def _process_all_cases(
 
 def run_evaluation(
     judge_config_path: str = "configs/eval/judge.yaml",
+    agent_model_override: str | None = None,
+    judge_model_override: str | None = None,
+    dataset_override: str | None = None,
+    mode: str = "local",
 ) -> dict:
     """Run the full LLM-as-judge evaluation pipeline.
 
@@ -429,11 +522,16 @@ def run_evaluation(
 
     Args:
         judge_config_path: Path to judge.yaml relative to the repo root.
+        agent_model_override: Optional model alias override for the agent.
+        judge_model_override: Optional model alias override for the judge.
+        dataset_override: Optional path to a dataset YAML file.
+        mode: "local" to run against the in-process WorkshopAgent, or "remote"
+            to invoke the deployed AgentCore Runtime via RemoteWorkshopAgent.
 
     Returns:
         Summary dict with keys: total_cases, passed_cases, overall_average,
         criterion_averages, pass_threshold, passed, elapsed_seconds,
-        json_report_path, markdown_report_path.
+        json_report_path, markdown_report_path, mode.
     """
     import time
 
@@ -446,15 +544,29 @@ def run_evaluation(
     )
 
     criteria = [c.model_dump() for c in judge_config.criteria]
-    dataset = _load_dataset(judge_config.dataset)
+    effective_dataset_path = dataset_override or judge_config.dataset
+    dataset = _load_dataset(effective_dataset_path)
 
     report_dir = _REPO_ROOT / "evals" / "reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     criterion_names = [c["name"] for c in criteria]
 
+    effective_judge_model = judge_model_override or judge_config.judge_model
+    logger.info(
+        "Eval models: agent=%s judge=%s",
+        agent_model_override or "(from user config)",
+        effective_judge_model,
+    )
+
     start = time.monotonic()
-    results = _process_all_cases(dataset, criteria, judge_config.judge_model)
+    results = _process_all_cases(
+        dataset,
+        criteria,
+        effective_judge_model,
+        agent_model_override=agent_model_override,
+        mode=mode,
+    )
     elapsed = time.monotonic() - start
 
     criterion_averages = _aggregate_criterion_scores(results, criterion_names)
@@ -465,6 +577,10 @@ def run_evaluation(
 
     summary["json_report_path"] = str(json_path)
     summary["markdown_report_path"] = str(md_path)
+    summary["agent_model"] = agent_model_override or "(user config default)"
+    summary["judge_model"] = effective_judge_model
+    summary["dataset"] = effective_dataset_path
+    summary["mode"] = mode
 
     verdict = "PASSED" if summary["passed"] else "FAILED"
     logger.info(

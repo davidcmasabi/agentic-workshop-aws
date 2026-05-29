@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,29 +48,72 @@ def build_checkpointer(memory_id: str, region: str = "us-east-1") -> Any:
 
 
 def _build_agentcore_saver(memory_id: str, region: str) -> Any:
-    """Build and return AgentCoreMemorySaver.
+    """Build AgentCoreMemorySaver with a 50-conn pool so parallel evals + UI
+    streams don't spam ``Connection pool is full, discarding connection`` warnings.
+
+    Why this hack: AgentCoreEventClient hardcodes ``config=Config(retries=...)``
+    in its own ``__init__`` (see langgraph_checkpoint_aws/agentcore/helpers.py).
+    You can't override via kwargs without a "got multiple values for 'config'"
+    error, so we let it build the default client and then swap in a pool-sized
+    one on the proxy's internal ``_client`` slot.
 
     Args:
         memory_id: AgentCore memory resource ID.
         region: AWS region.
 
     Returns:
-        AgentCoreMemorySaver instance.
+        AgentCoreMemorySaver instance with pool size 50.
     """
+    import boto3
+    from botocore.config import Config
     from langgraph_checkpoint_aws import AgentCoreMemorySaver
 
     logger.info("Using AgentCoreMemorySaver: memory_id=%s region=%s", memory_id, region)
-    return AgentCoreMemorySaver(memory_id=memory_id, region_name=region)
+    saver = AgentCoreMemorySaver(memory_id=memory_id, region_name=region)
+    try:
+        pool_client = boto3.client(
+            "bedrock-agentcore",
+            region_name=region,
+            config=Config(
+                max_pool_connections=50,
+                retries={"max_attempts": 5, "mode": "standard"},
+            ),
+        )
+        # The chain is: saver.checkpoint_event_client -> .client (retry proxy)
+        # -> ._client (raw boto3). The raw client is the one with the pool.
+        saver.checkpoint_event_client.client._client = pool_client
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not swap saver client pool size: %s", exc)
+    return saver
 
 
 def _memory_client(region: str) -> Any:
-    """Build a MemoryClient. AgentCore SDK changed the kw arg name across versions."""
+    """Build a MemoryClient. AgentCore SDK changed the kw arg name across versions.
+
+    Also bumps the underlying boto3 client connection pool to 50 to avoid
+    ``Connection pool is full`` warnings during parallel evals / paginated reads.
+    """
+    import boto3
     from bedrock_agentcore.memory import MemoryClient
+    from botocore.config import Config
 
     try:
-        return MemoryClient(region_name=region)
+        client = MemoryClient(region_name=region)
     except TypeError:
-        return MemoryClient(region=region)
+        client = MemoryClient(region=region)
+
+    pool_config = Config(max_pool_connections=50, user_agent_extra="workshop-agent")
+    session = boto3.Session()
+    try:
+        client.gmdp_client = session.client(
+            "bedrock-agentcore", region_name=region, config=pool_config
+        )
+        client.gmcp_client = session.client(
+            "bedrock-agentcore-control", region_name=region, config=pool_config
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not override MemoryClient pool size: %s", exc)
+    return client
 
 
 def list_sessions(
@@ -96,11 +141,53 @@ def list_sessions(
         return []
     try:
         client = _memory_client(region)
-        sessions = client.list_sessions(memory_id=memory_id, actor_id=actor_id)
-        return list(sessions) if sessions else []
+        response = client.list_sessions(memory_id=memory_id, actor_id=actor_id)
+        return _normalize_session_list(response)
+    except ClientError as exc:
+        if _is_actor_not_found(exc):
+            logger.debug("No sessions yet for actor %s (not created until first event)", actor_id)
+            return []
+        logger.error("list_sessions failed: %s", exc)
+        return []
     except Exception as exc:
         logger.error("list_sessions failed: %s", exc)
         return []
+
+
+def _is_actor_not_found(exc: ClientError) -> bool:
+    """Return True when a ClientError signals an unknown actor (fresh user).
+
+    AgentCore raises ResourceNotFoundException with a message containing
+    "Actor" and "not found" before the actor's first event is written.
+
+    Args:
+        exc: A botocore ClientError to inspect.
+
+    Returns:
+        True if the error represents a missing actor, False otherwise.
+    """
+    code = exc.response.get("Error", {}).get("Code", "")
+    message = exc.response.get("Error", {}).get("Message", "")
+    return code == "ResourceNotFoundException" and (
+        "Actor" in message or "not found" in message.lower()
+    )
+
+
+def _normalize_session_list(response: object) -> list[dict]:
+    """Unwrap the various shapes ``list_sessions`` may return.
+
+    The boto3 client returns ``{"sessionSummaries": [...], "ResponseMetadata":
+    {...}}``; some SDK wrappers return the list directly, and older versions
+    yielded plain id strings.
+    """
+    if response is None:
+        return []
+    if isinstance(response, dict):
+        summaries = response.get("sessionSummaries") or response.get("sessions") or []
+        return list(summaries)
+    if isinstance(response, list):
+        return response
+    return list(response)
 
 
 def get_session_history(
@@ -124,12 +211,37 @@ def get_session_history(
         return []
     try:
         client = _memory_client(region)
-        events = client.list_events(
+        response = client.list_events(
             memory_id=memory_id,
             session_id=thread_id,
             actor_id=actor_id,
         )
-        return list(events) if events else []
+        return _normalize_event_list(response)
+    except ClientError as exc:
+        if _is_actor_not_found(exc):
+            logger.debug("No sessions yet for actor %s (not created until first event)", actor_id)
+            return []
+        logger.error("get_session_history failed: %s", exc)
+        return []
     except Exception as exc:
         logger.error("get_session_history failed: %s", exc)
         return []
+
+
+def _normalize_event_list(response: object) -> list[dict]:
+    """Unwrap the various shapes ``list_events`` may return.
+
+    The boto3 client returns
+    ``{"events"/"eventSummaries": [...], "ResponseMetadata": {...}}``; some
+    SDK wrappers return the list directly.
+    """
+    if response is None:
+        return []
+    if isinstance(response, dict):
+        events = (
+            response.get("events") or response.get("eventSummaries") or response.get("Events") or []
+        )
+        return list(events)
+    if isinstance(response, list):
+        return response
+    return list(response)

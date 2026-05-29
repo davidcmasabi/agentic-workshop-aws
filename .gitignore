@@ -77,3 +77,7 @@ Thumbs.db
 test_agentcore.py
 
 claude_docs/plans
+
+configs/users/roi-test-2.yaml
+
+config.yaml

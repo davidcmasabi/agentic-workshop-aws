@@ -46,9 +46,9 @@ Install these once:
 
 | Tool | Check | Notes |
 |------|-------|-------|
-| AWS CLI + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore, CodeBuild, S3 resources |
-| Terraform ≥ 1.9 | `terraform -version` | Provisions your environment |
-| `uv` | `uv --version` | Python package manager — [install](https://docs.astral.sh/uv/) |
+| [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore, CodeBuild, S3 resources |
+| [Terraform](https://developer.hashicorp.com/terraform/install) ≥ 1.9 | `terraform -version` | Provisions your environment |
+| [`uv`](https://docs.astral.sh/uv/getting-started/installation/) | `uv --version` | Python package manager |
 
 You do **not** need Docker locally — Step 8 builds the container in AWS CodeBuild.
 
@@ -128,9 +128,6 @@ guardrails:
 mcp_servers:
   - deepwiki
 skills_enabled: true
-observability:
-  langfuse:
-    enabled: false
 ```
 
 ## Step 4 — Add tools, MCP servers, and skills
@@ -146,11 +143,23 @@ automatically. See [`tools/example_tool.py`](tools/example_tool.py).
   - `deepwiki` — ask questions about any public GitHub repo.
   - `aws-knowledge` — official AWS documentation.
 - **`stdio`** — launches a local subprocess; great for npm/pypi MCP servers
-  (e.g. `filesystem-stdio-example`).
+  (e.g. `filesystem-stdio-example`, `fetch`, `memory`).
+
+> ⚠️ **`memory` MCP is ephemeral, not durable.** The bundled
+> `@modelcontextprotocol/server-memory` writes its knowledge graph to a JSON
+> file inside the container/process working directory. It survives across turns
+> *within the same warm container*, but the AgentCore runtime filesystem is
+> wiped on redeploy, container recycle, or scale-out — so anything stored there
+> is gone. Use it as a workshop demo of MCP tool state, not as a substitute for
+> persistent memory. **Durable** conversation memory (sessions, history) is
+> handled separately by AgentCore Memory via the checkpointer.
 
 **Skills** — create `skills/<your-skill>/SKILL.md` with a `name` + `description`
 frontmatter and instructions in the body. See
-[`skills/example-skill/SKILL.md`](skills/example-skill/SKILL.md).
+[`skills/greeting-style/SKILL.md`](skills/greeting-style/SKILL.md) or
+[`skills/code-interpreter/SKILL.md`](skills/code-interpreter/SKILL.md). The agent
+loads skills automatically and can fetch them via the `read_skill_file` tool — asking
+it to "load the greeting skill" will call `read_skill_file(skill_path='greeting-style/SKILL.md')`.
 
 Check what is loaded:
 
@@ -225,24 +234,71 @@ AWS Console → **Bedrock AgentCore → Runtimes** → select `awsworkshop_<you>
 
 ## Step 9 — Evaluate your agent (LLM-as-a-judge)
 
-Edit [`configs/eval/judge.yaml`](configs/eval/judge.yaml) — describe, in plain
-English, what a *good* answer looks like. Then run it:
+The evaluation system includes two default judges: **General** (`configs/eval/judge.yaml`)
+and **Guardrails** (`configs/eval/guardrails_judge.yaml`). You can also create your
+own judge by adding a file like `configs/eval/<name>.yaml` with these fields:
 
-- **In the UI:** open the **Evaluate** tab → *Run evaluation*.
-- **In the terminal:** `uv run python evals/run_eval.py`
+```yaml
+name: "My Judge"
+description: "What I'm evaluating"
+dataset: "evals/datasets/my-cases.yaml"  # dataset file (or leave empty to pick via UI)
+judge_model: sonnet-4.6                  # typically stronger than the model under test
+pass_threshold: 4                        # scores ≥ 4 pass
+criteria:
+  - name: "Factual accuracy"
+    description: "Is the answer factually correct?"
+  - name: "Completeness"
+    description: "Does it address all parts of the question?"
+```
+
+Create your own evaluation cases by adding a file like `evals/datasets/<name>.yaml`:
+
+```yaml
+- id: "case-1"
+  input: "What is 2 + 2?"
+  expected: "4"
+- id: "case-2"
+  input: "Who wrote Hamlet?"
+  expected: "William Shakespeare"
+```
+
+Then run it:
+
+- **In the UI:** open the **Evaluate** tab → pick the **Judge config** (dropdown lists
+  all `configs/eval/*.yaml` files) → pick the **Question set** (datasets in `evals/datasets/`
+  or "(use this judge's default dataset)") → pick **Run against** (Local in-process agent,
+  or Remote deployed AgentCore Runtime) → *Run evaluation*. The model-under-test picker
+  defaults to what the Chat sidebar has selected.
+- **In the terminal:** `uv run python evals/run_eval.py` (uses `configs/eval/judge.yaml`
+  + your user config by default; override models via CLI flags: `EVAL_MAX_WORKERS=4 uv run python evals/run_eval.py`).
 
 You get per-criterion scores (1–5), a pass/fail verdict against your threshold,
-and a readable report saved in `evals/reports/`.
+and a readable report saved in `evals/reports/`. Cases run in parallel
+(`EVAL_MAX_WORKERS`, default 4) — lower it if Bedrock throttles you.
 
 ## Step 10 — Observability
 
-AgentCore tracing is always on — view runs in the AWS Console under
+**AgentCore tracing** is always on — view runs in the AWS Console under
 **Bedrock AgentCore → Observability** and **CloudWatch Logs**.
 
-To also send traces to **Langfuse**: set `observability.langfuse.enabled: true`
-in your user config and put `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` in `.env`.
-The Langfuse host is configured via `observability.langfuse.host` in `config.yaml`
-(default: `https://cloud.langfuse.com`).
+**Langfuse (local dev only)** — to send traces to Langfuse, put your keys in `.env`:
+
+```
+LANGFUSE_PUBLIC_KEY=pk_...
+LANGFUSE_SECRET_KEY=sk_...
+```
+
+Tracing auto-enables when these keys are present. The Langfuse host defaults to
+`https://us.cloud.langfuse.com` (for US-region keys). If you use EU keys, set
+`LANGFUSE_HOST` in `.env`:
+
+```
+LANGFUSE_HOST=https://cloud.eu.langfuse.com
+```
+
+(If you get a 401 when exporting traces, your host doesn't match your key region.)
+Langfuse is skipped inside the deployed container — AgentCore Observability is the
+tracer there.
 
 ---
 
@@ -298,6 +354,7 @@ The harness public API is documented in
 | `AccessDeniedException` from Bedrock | Enable model access in the Bedrock console (see Prerequisites). |
 | Agent can't be reached / wrong user | Check `active_user` in `config.yaml` matches a file in `configs/users/`. |
 | Terraform `user_name` rejected | Use lowercase letters, digits, hyphens only — max 20 chars. |
+| Bare `terraform apply -var user_name=...` destroyed my running runtime | Expected. The runtime resource is gated by `count = local.create_agentcore_runtime ? 1 : 0`, and `local.create_agentcore_runtime` is only true when **both** `image_tag` and `create_runtime` are passed — which `scripts/deploy.sh` does, but a bare `terraform apply` does not. **Always change infra via `scripts/deploy.sh`**, or pass the same flags yourself: `terraform apply -var image_tag=<sha> -var create_runtime=true -var user_name=...`. To recover from an accidental destroy, just re-run `scripts/deploy.sh` — ECR / IAM / Memory / Guardrail were untouched, so the new runtime reattaches to the existing memory store. |
 
 ## Tear down
 
@@ -313,12 +370,3 @@ scripts/teardown.sh         # or: terraform -chdir=infra/terraform destroy -var 
 uv run python tests/run_all_tests.py     # run all tests
 uv run ruff check .                      # lint
 ```
-
-## Known discrepancies (intentional)
-
-The following items are deliberately absent from this workshop scaffold. They represent production-hardening concerns that are out of scope for the learning exercise.
-
-- **No PromptRegistry / prompt content-hash.** Prompts are plain Python strings in `src/workshop_agent/core/prompts.py`. A production system would version and hash prompts to detect silent regressions.
-- **No `_schema_version` on agent state.** `AgentState` does not carry a schema version field. A deployed agent with long-lived checkpointer state would need versioned migration.
-- **Prompts as Python strings, not YAML.** The system prompt is inline in `prompts.py` for simplicity. A production harness would load prompts from YAML files so non-engineers can edit them without touching code.
-- **No CI/CD workflows.** There are no GitHub Actions or CodeBuild pipeline definitions. Participants deploy manually via `scripts/deploy.sh` to keep the focus on agent concepts.

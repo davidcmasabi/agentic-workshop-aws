@@ -103,10 +103,25 @@ resource "aws_bedrock_guardrail" "this" {
   }
 }
 
-# Publish a DRAFT version so the agent can pin to a numbered version.
-# The guardrail starts as DRAFT; this resource promotes it to version 1
-# and increments on each apply that changes the guardrail.
+# Publish a numbered version so the agent can pin to a stable snapshot.
+#
+# Why the hash + replace_triggered_by:
+# Bedrock guardrail versions are IMMUTABLE — once published, they never see
+# YAML edits. Without the trigger below, Terraform sees no attribute drift on
+# this resource when only the underlying guardrail YAML changes, so version 1
+# would silently keep running the pre-edit policy while DRAFT moves ahead. The
+# sha256 fragment in description guarantees a plan diff on any YAML change;
+# `replace_triggered_by` forces Terraform to destroy + recreate the version
+# (incrementing the version number) whenever the guardrail itself updates.
+#
+# After each apply that bumps the number, the user must re-bootstrap to refresh
+# `aws.guardrail_version` in their user yaml:
+#   uv run python scripts/bootstrap_user.py <name> --skip-apply
 resource "aws_bedrock_guardrail_version" "this" {
   guardrail_arn = aws_bedrock_guardrail.this.guardrail_arn
-  description   = "Managed by Terraform - ${local.name_prefix}"
+  description   = "Managed by Terraform - ${local.name_prefix} - ${substr(sha256(jsonencode(local.guardrail_cfg)), 0, 12)}"
+
+  lifecycle {
+    replace_triggered_by = [aws_bedrock_guardrail.this]
+  }
 }

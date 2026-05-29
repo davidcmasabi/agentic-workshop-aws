@@ -68,9 +68,7 @@ def _get_agent(model_override: str | None = None) -> Any:
     setup_tracing(env_config, user_config, harness_config)
 
     tools = build_tool_list(user_config, harness_config)
-    _agent_singleton = create_agent(
-        env_config, user_config, harness_config, tools, model_override
-    )
+    _agent_singleton = create_agent(env_config, user_config, harness_config, tools, model_override)
     return _agent_singleton
 
 
@@ -80,6 +78,7 @@ def invoke_agent(
     thread_id: str = "default",
     actor_id: str = "default_user",
     recursion_limit: int = 1000,
+    callbacks: list[Any] | None = None,
 ) -> str:
     """Invoke the agent with proper configurable and metadata dual-write.
 
@@ -92,6 +91,7 @@ def invoke_agent(
         thread_id: Session identifier.
         actor_id: User / actor identifier.
         recursion_limit: LangGraph recursion cap.
+        callbacks: Optional LangChain callbacks (Langfuse handler, etc.).
 
     Returns:
         Final assistant response string.
@@ -99,19 +99,30 @@ def invoke_agent(
     thread_id = sanitize_id(thread_id)
     actor_id = sanitize_id(actor_id)
 
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": query}]},
-        config={
-            "configurable": {"thread_id": thread_id, "actor_id": actor_id},
-            "metadata": {"actor_id": actor_id, "thread_id": thread_id},
-            "recursion_limit": recursion_limit,
-        },
+    from workshop_agent.facade import (
+        _content_to_text,
+        _detect_pending_interrupt,
+        _invoke_agent_sync_or_async,
+        _pending_interrupt_message,
     )
+
+    payload = {"messages": [{"role": "user", "content": query}]}
+    config: dict = {
+        "configurable": {"thread_id": thread_id, "actor_id": actor_id},
+        "metadata": {"actor_id": actor_id, "thread_id": thread_id},
+        "recursion_limit": recursion_limit,
+    }
+    if callbacks:
+        config["callbacks"] = callbacks
+    result = _invoke_agent_sync_or_async(agent, payload, config)
+
+    hitl = _detect_pending_interrupt(agent, config, thread_id)
+    if hitl:
+        return _pending_interrupt_message(hitl)
+
     messages = result.get("messages", [])
     if not messages:
         return "No response generated."
-    from workshop_agent.facade import _content_to_text
-
     return _content_to_text(messages[-1].content) or "No response generated."
 
 
@@ -182,6 +193,55 @@ def _sse_generator(facade: Any, query: str, thread_id: str) -> Generator[str, No
     yield f"data: {json.dumps({'statusCode': 200, 'response': final, 'thread_id': thread_id})}\n\n"
 
 
+def _sse_history_generator(facade: Any, thread_id: str) -> Generator[str, None, None]:
+    """SSE generator that yields ONE frame containing the chat history for a thread.
+
+    Calls facade.get_history() which deserialises checkpointer blobs into
+    ``{role, content}`` dicts via ``agent.get_state``. Datetimes and other
+    non-serialisable objects are coerced to strings via ``default=str``.
+
+    Args:
+        facade: WorkshopAgent instance with a compiled agent + checkpointer.
+        thread_id: Sanitized session/thread identifier.
+
+    Yields:
+        One SSE data frame: ``data: {"type":"history","messages":[...]}\n\n``.
+    """
+    try:
+        messages = facade.get_history(thread_id)
+    except Exception as exc:
+        logger.error("_sse_history_generator: get_history failed: %s", exc)
+        messages = []
+    payload = json.dumps({"type": "history", "messages": messages}, default=str)
+    yield f"data: {payload}\n\n"
+
+
+def _sse_resume_generator(
+    facade: Any,
+    thread_id: str,
+    decision: str,
+    edited_args: dict | None,
+) -> Generator[str, None, None]:
+    """SSE generator that bridges WorkshopAgent.resume_after_hitl() into SSE frames.
+
+    Args:
+        facade: WorkshopAgent instance.
+        thread_id: Session identifier of the interrupted thread.
+        decision: "approve" | "reject".
+        edited_args: Optional edited tool args.
+
+    Yields:
+        SSE-formatted data frames matching the normal-turn event shape.
+    """
+    try:
+        final = facade.resume_after_hitl(thread_id, decision=decision, edited_args=edited_args)
+    except Exception as exc:
+        yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+        return
+    yield f"data: {json.dumps({'type': 'final_answer', 'content': final})}\n\n"
+    yield f"data: {json.dumps({'statusCode': 200, 'response': final, 'thread_id': thread_id})}\n\n"
+
+
 def _register_agentcore_app() -> Any | None:
     """Register the BedrockAgentCoreApp entrypoint if the SDK is installed.
 
@@ -204,7 +264,6 @@ def _register_agentcore_app() -> Any | None:
             # SDK's isinstance(result, Response) check passes it straight through.
             from starlette.responses import StreamingResponse
 
-            query = event.get("prompt", "")
             thread_id = sanitize_id(
                 event.get("thread_id")
                 or event.get("session_id")
@@ -212,8 +271,20 @@ def _register_agentcore_app() -> Any | None:
                 or "default"
             )
             facade = _get_facade()
+            action = event.get("action")
+            if action == "resume":
+                gen = _sse_resume_generator(
+                    facade,
+                    thread_id,
+                    decision=event.get("decision", "approve"),
+                    edited_args=event.get("edited_args"),
+                )
+            elif action == "get_history":
+                gen = _sse_history_generator(facade, thread_id)
+            else:
+                gen = _sse_generator(facade, event.get("prompt", ""), thread_id)
             return StreamingResponse(
-                _sse_generator(facade, query, thread_id),
+                gen,
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )

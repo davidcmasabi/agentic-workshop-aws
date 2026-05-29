@@ -87,6 +87,11 @@ data "aws_iam_policy_document" "runtime_permissions" {
       "bedrock-agentcore:InvokeCodeInterpreter",
       "bedrock-agentcore:StopCodeInterpreterSession",
       "bedrock-agentcore:ListCodeInterpreterSessions",
+      "bedrock-agentcore:StartBrowserSession",
+      "bedrock-agentcore:StopBrowserSession",
+      "bedrock-agentcore:GetBrowserSession",
+      "bedrock-agentcore:ListBrowserSessions",
+      "bedrock-agentcore:ConnectBrowserAutomationStream",
     ]
     resources = ["*"]
   }

@@ -59,6 +59,16 @@ def build_middleware_stack(
     if token_tracking is not None:
         stack.append(token_tracking)
 
+    # Tool-call dedupe is the LAST wrap_model_call layer (innermost wrap, so
+    # it sees the final message list any other middleware produced). Prevents
+    # Bedrock "duplicate Ids" errors on HITL resume. See module docstring for
+    # the LangGraph upstream issue.
+    from workshop_agent.middleware.tool_call_dedupe import (
+        build_tool_call_dedupe_middleware,
+    )
+
+    stack.append(build_tool_call_dedupe_middleware())
+
     hitl = _add_hitl(user_config)
     if hitl is not None:
         stack.append(hitl)
@@ -84,6 +94,7 @@ def _add_guardrail(user_config: UserConfig, harness_config: HarnessConfig) -> An
         guardrail_version=user_config.aws.guardrail_version,
         region_name=harness_config.aws.region,
         apply_to=user_config.guardrails.apply_to,
+        blocked_message=user_config.guardrails.blocked_message,
     )
 
 

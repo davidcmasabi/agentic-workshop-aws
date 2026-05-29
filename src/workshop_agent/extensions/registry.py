@@ -157,6 +157,16 @@ def get_registry_info(
     all_tools = load_all_tools(tools_dir)
     tool_names = [t.name for t in all_tools if hasattr(t, "name")]
 
+    # Capability tools are loaded by name from user_config flags — the actual
+    # tool objects (build_browser_tool / build_code_interpreter_tool) can only
+    # be constructed against AWS, but the *names* are deterministic so we surface
+    # them here for HITL approval lists, the sidebar registry view, and so users
+    # can disable them by flipping the capability flag in their user yaml.
+    if user_config.capabilities.browser:
+        tool_names.append("browse_web")
+    if user_config.capabilities.code_interpreter:
+        tool_names.append("run_python")
+
     all_servers = load_mcp_servers(mcp_path)
     mcp_names = [
         name for name in user_config.mcp_servers if name in all_servers

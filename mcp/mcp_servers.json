@@ -17,6 +17,21 @@
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
       "env": {},
       "description": "Example STDIO server (Node). Reads local files under /tmp. Requires Node.js installed locally."
+    },
+    "fetch": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "hide_node": true,
+      "_hide_node_note": "hide_node makes the loader launch this subprocess with PATH pointed at a private shim dir containing symlinks to uvx/python/sh but NOT node. readabilipy.have_node() then fails to find node and falls back to pure-Python extraction, avoiding ExtractArticle.js (whose jsdom/@mozilla/readability deps are absent in the uvx env). Unlike a hardcoded PATH, the shim resolves uvx from the live environment, so it works both locally (uvx in ~/.local/bin or Homebrew) and in the container (/usr/local/bin/uvx). memory/filesystem servers keep the full PATH so npx/node work normally.",
+      "description": "Reads and extracts clean text or markdown from public web URLs. Highly useful for agents needing to read docs or articles on the fly. Python package launched via uvx (uv must be installed locally)."
+    },
+    "memory": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "env": {},
+      "description": "Provides a local knowledge graph for the agent to store and retrieve entities and relations, allowing it to remember facts across sessions."
     }
   }
 }

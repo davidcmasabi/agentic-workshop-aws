@@ -29,6 +29,7 @@ def resolve_repo_path(value: str | Path) -> Path:
     p = Path(value)
     return p if p.is_absolute() else (_REPO_ROOT / p).resolve()
 
+
 # ---------------------------------------------------------------------------
 # Agent state
 # ---------------------------------------------------------------------------
@@ -129,9 +130,7 @@ class HarnessConfig(BaseModel):
     models: ModelsConfig | None = None
     agent: AgentSection = Field(default_factory=AgentSection)
     paths: PathsConfig = Field(default_factory=PathsConfig)
-    observability: HarnessObservabilityConfig = Field(
-        default_factory=HarnessObservabilityConfig
-    )
+    observability: HarnessObservabilityConfig = Field(default_factory=HarnessObservabilityConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -173,9 +172,16 @@ class GuardrailsApplyConfig(BaseModel):
     """Per-user guardrail scope flags.
 
     apply_to: input | output | both — default is both (workshop-safe).
+    blocked_message: user-facing fallback when guardrail blocks content.
     """
 
     apply_to: str = Field(default="both")
+    blocked_message: str = Field(
+        default=(
+            "I'm sorry, but I can't help with that request. "
+            "Please rephrase your question or ask about a different topic."
+        )
+    )
 
     @field_validator("apply_to", mode="before")
     @classmethod
@@ -186,20 +192,12 @@ class GuardrailsApplyConfig(BaseModel):
         return value
 
 
-class LangfuseConfig(BaseModel):
-    """Langfuse observability settings."""
-
-    enabled: bool = Field(default=False)
-
-
-class ObservabilityConfig(BaseModel):
-    """Observability settings block."""
-
-    langfuse: LangfuseConfig = Field(default_factory=LangfuseConfig)
-
-
 class UserConfig(BaseModel):
-    """Loaded from configs/users/<user>.yaml."""
+    """Loaded from configs/users/<user>.yaml.
+
+    Unknown keys (e.g. legacy ``observability.langfuse.enabled``) are silently
+    ignored so that old yaml files keep loading without errors.
+    """
 
     user_name: str = Field(description="Unique user name, kebab-case")
     model: str = Field(default="haiku", description="haiku | nova-lite | sonnet-4.6")
@@ -209,7 +207,8 @@ class UserConfig(BaseModel):
     guardrails: GuardrailsApplyConfig = Field(default_factory=GuardrailsApplyConfig)
     mcp_servers: list[str] = Field(default_factory=list)
     skills_enabled: bool = Field(default=True)
-    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+
+    model_config = {"extra": "ignore"}
 
 
 # ---------------------------------------------------------------------------
@@ -270,8 +269,10 @@ class EvalCriterion(BaseModel):
 
 
 class JudgeConfig(BaseModel):
-    """Loaded from configs/eval/judge.yaml."""
+    """Loaded from a configs/eval/*.yaml judge definition."""
 
+    name: str = Field(default="")
+    description: str = Field(default="")
     dataset: str = Field(default="evals/datasets/example.yaml")
     judge_model: str = Field(default="sonnet-4.6")
     criteria: list[EvalCriterion] = Field(default_factory=list)
@@ -289,6 +290,10 @@ class MCPServerEntry(BaseModel):
     Supports both streamable-HTTP and stdio transports. For stdio, set
     transport="stdio" and provide `command`, `args`, and optional `env`.
     For streamable-HTTP (default) set `url` and optional `headers`.
+
+    hide_node (stdio only): launch the subprocess with a PATH that hides
+    `node`, forcing readabilipy's pure-Python extraction. Used by the `fetch`
+    server; harmless for other servers.
     """
 
     transport: str = Field(default="streamable_http")
@@ -300,6 +305,7 @@ class MCPServerEntry(BaseModel):
     command: str = Field(default="")
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
+    hide_node: bool = Field(default=False)
 
 
 # ---------------------------------------------------------------------------

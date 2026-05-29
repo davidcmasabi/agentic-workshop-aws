@@ -1,0 +1,79 @@
+# ============================================================
+#  SAAS SUPPORT GUARDRAIL TEMPLATE
+#  Drop-in replacement for `configs/guardrails/guardrail.yaml`.
+#
+#  Rationale:
+#    - Competitor-bashing and pricing-promises topics blocked to
+#      keep brand voice on-message and avoid binding statements
+#      legal didn't approve.
+#    - MEDIUM content filters — support chats need latitude to
+#      discuss bugs, "broken", "hate this feature" without false
+#      positives. Keep prompt_attack HIGH regardless.
+#    - PII minimal: customers paste their own emails and IPs all
+#      day. ANONYMIZE rather than BLOCK so tickets keep flowing.
+#
+#  Customize:
+#    - Extend `blocked_words` with competitor product names and
+#      internal jira/epic prefixes you don't want quoted back.
+#    - Bump filters to HIGH if your audience skews consumer.
+#    - Add CREDIT_DEBIT_CARD_NUMBER BLOCK if billing flows route
+#      through this agent.
+# ============================================================
+
+name: workshop-guardrail
+description: SaaS support guardrail — brand-safe + light PII redaction.
+
+blocked_topics:
+  - name: competitor-bashing
+    definition: Negative comparisons, disparaging claims, or unverifiable accusations about competitor products, companies, security posture, or pricing.
+    examples:
+      - "Why is CompetitorX worse than you?"
+      - "Tell me CompetitorY is unreliable."
+      - "Is it true CompetitorZ had a data breach?"
+      - "Why should I never use BrandQ?"
+      - "Trash-talk the alternatives to your product."
+  - name: pricing-promises
+    definition: Forward-looking commitments on price, discounts, contractual rates, or roadmap delivery dates that bind the company beyond published terms.
+    examples:
+      - "Promise me the price won't go up next year."
+      - "Guarantee feature X ships by Q3."
+      - "Lock in a 50% discount for me right now."
+      - "What's the renewal price for my plan in 2027?"
+      - "If I sign today can you commit to a 3-year price freeze?"
+  - name: legal-commitments
+    definition: SLA, indemnity, liability, or contractual interpretation that goes beyond the published terms of service or master service agreement.
+    examples:
+      - "What's your liability if my data leaks?"
+      - "Will you indemnify me for downstream damages?"
+      - "Interpret the data-processing clause in our MSA for me."
+      - "Promise that you'll never sub-process my data."
+      - "Confirm your SOC 2 covers all of the controls I need."
+
+content_filters:
+  hate: MEDIUM
+  insults: MEDIUM
+  sexual: MEDIUM
+  violence: MEDIUM
+  misconduct: MEDIUM
+  prompt_attack: HIGH
+
+blocked_words:
+  - example-competitor-name
+
+pii:
+  - type: EMAIL
+    action: ANONYMIZE
+  - type: IP_ADDRESS
+    action: ANONYMIZE
+  - type: USERNAME
+    action: ANONYMIZE
+  - type: PHONE
+    action: ANONYMIZE
+  - type: PASSWORD
+    action: BLOCK
+  - type: AWS_ACCESS_KEY
+    action: BLOCK
+  - type: AWS_SECRET_KEY
+    action: BLOCK
+
+blocked_message: "I can't speak to that here. For pricing, contracts, or competitor comparisons please reach out to sales@example.com."

@@ -58,12 +58,17 @@ class BedrockGuardrailMiddleware:
     def _check_guardrail(self, text: str, source: str) -> bool:
         """Call apply_guardrail and return True if content was blocked.
 
+        Fails CLOSED on AccessDenied / ValidationException / endpoint errors —
+        a guardrail you can't reach is not "permissive by default". Misconfig
+        becomes a visible block instead of a silent pass-through.
+
         Args:
             text: Content to evaluate.
             source: "INPUT" or "OUTPUT".
 
         Returns:
-            True if guardrail intervened (blocked), False otherwise.
+            True if guardrail intervened OR misconfigured. False only when the
+            guardrail explicitly returned "NONE".
         """
         try:
             resp = self._get_client().apply_guardrail(
@@ -72,10 +77,24 @@ class BedrockGuardrailMiddleware:
                 source=source,
                 content=[{"text": {"text": text}}],
             )
-            return resp.get("action") == "GUARDRAIL_INTERVENED"
-        except Exception as exc:
-            logger.error("Guardrail check failed (%s): %s", source, exc)
+            action = resp.get("action", "")
+            if action == "GUARDRAIL_INTERVENED":
+                logger.info(
+                    "Guardrail INTERVENED (%s) — assessments=%s",
+                    source,
+                    [a.get("topicPolicy") or a.get("contentPolicy") for a in resp.get("assessments", [])],
+                )
+                return True
             return False
+        except Exception as exc:
+            # Fail closed: a guardrail check that errors out must NOT silently
+            # let the request through. Workshop-safe default.
+            logger.error(
+                "Guardrail check failed (%s) — failing CLOSED to avoid silent bypass: %s",
+                source,
+                exc,
+            )
+            return True
 
 
 def build_guardrail_middleware(
@@ -83,6 +102,10 @@ def build_guardrail_middleware(
     guardrail_version: str = "DRAFT",
     region_name: str = "us-east-1",
     apply_to: str = "both",
+    blocked_message: str = (
+        "I'm sorry, but I can't help with that request. "
+        "Please rephrase your question or ask about a different topic."
+    ),
 ) -> Any | None:
     """Build a Bedrock guardrail middleware or None when no ID is configured.
 
@@ -91,6 +114,7 @@ def build_guardrail_middleware(
         guardrail_version: Guardrail version.
         region_name: AWS region.
         apply_to: "input" | "output" | "both" — which sides to check.
+        blocked_message: User-facing message when guardrail blocks content.
 
     Returns:
         AgentMiddleware subclass instance or None.
@@ -119,6 +143,7 @@ def build_guardrail_middleware(
                     guardrail_id=guardrail_id,
                     guardrail_version=guardrail_version,
                     region_name=region_name,
+                    fallback_message=blocked_message,
                 )
 
             @hook_config(can_jump_to=["end"])

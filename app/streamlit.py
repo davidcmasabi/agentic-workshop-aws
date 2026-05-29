@@ -186,7 +186,10 @@ def _render_session_list(agent: object) -> None:
 
     # Show the N most-recent sessions only — fetching previews for hundreds of
     # historical sessions on every rerender would burn AgentCore Memory calls.
-    visible_limit = 25
+    # Remote mode uses a lower cap because each get_history is a full
+    # invoke_agent_runtime round-trip (seconds each), not a local checkpointer read.
+    mode = st.session_state.get("selected_mode", "local")
+    visible_limit = 10 if mode == "remote" else 25
     visible = enriched[:visible_limit]
 
     previews = _ensure_session_previews(agent, [sid for sid, _ in visible])
@@ -209,6 +212,11 @@ def _ensure_session_previews(agent: object, session_ids: list[str]) -> dict[str,
     Each preview is one ``get_history`` call. We only fetch sessions we haven't
     already cached, so the second render onwards costs zero API calls.
 
+    Remote ``get_history`` is a full ``invoke_agent_runtime`` SSE round-trip
+    (seconds each), so uncached previews are fetched concurrently via a thread
+    pool — without this the sidebar would block for tens of seconds on the
+    first render after switching to remote mode.
+
     The cache is scoped to the current execution mode so that switching between
     local and remote does not serve stale previews from the other backend.
     Empty strings are NOT cached permanently — a blank result may be a transient
@@ -217,21 +225,51 @@ def _ensure_session_previews(agent: object, session_ids: list[str]) -> dict[str,
     mode = st.session_state.get("selected_mode", "local")
     cache_key = f"session_previews_{mode}"
     cache: dict[str, str] = st.session_state.setdefault(cache_key, {})
-    for sid in session_ids:
-        if sid in cache:
-            continue
-        try:
-            history = agent.get_history(sid)
-        except Exception:
-            continue
-        first_user_text = next(
-            (h.get("content", "") for h in history if h.get("role") == "user"),
-            "",
-        )
-        text = first_user_text.strip()
+    missing = [sid for sid in session_ids if sid not in cache]
+    if not missing:
+        return cache
+
+    for sid, text in _fetch_previews_parallel(agent, missing).items():
         if text:
             cache[sid] = text
     return cache
+
+
+def _fetch_previews_parallel(agent: object, session_ids: list[str]) -> dict[str, str]:
+    """Fetch first-user-message previews concurrently for the given session ids.
+
+    Args:
+        agent: WorkshopAgent or RemoteWorkshopAgent instance.
+        session_ids: Session ids needing a preview fetch.
+
+    Returns:
+        Mapping of session id to first-user-message text (empty string on miss).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    max_workers = min(len(session_ids), 10)
+    results: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for sid, text in zip(
+            session_ids,
+            pool.map(lambda s: _first_user_message(agent, s), session_ids),
+            strict=True,
+        ):
+            results[sid] = text
+    return results
+
+
+def _first_user_message(agent: object, session_id: str) -> str:
+    """Return the first user message text for ``session_id`` ('' on any failure)."""
+    try:
+        history = agent.get_history(session_id)
+    except Exception:
+        return ""
+    first_user_text = next(
+        (h.get("content", "") for h in history if h.get("role") == "user"),
+        "",
+    )
+    return first_user_text.strip()
 
 
 def _format_session_label(
@@ -349,7 +387,6 @@ def _render_model_picker() -> str:
     )
     if selected != st.session_state.selected_model:
         st.session_state.selected_model = selected
-        st.cache_resource.clear()
         st.rerun()
     return selected
 
@@ -1083,7 +1120,6 @@ def _render_mode_picker() -> str:
         # Invalidate the per-mode session-preview cache so the new agent's
         # get_history() is called fresh (local vs remote use different backends).
         st.session_state.pop("session_previews", None)
-        st.cache_resource.clear()
         st.rerun()
     return mode
 

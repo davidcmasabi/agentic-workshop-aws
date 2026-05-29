@@ -46,19 +46,43 @@ def build_checkpointer(memory_id: str, region: str = "us-east-1") -> Any:
 
 
 def _build_agentcore_saver(memory_id: str, region: str) -> Any:
-    """Build and return AgentCoreMemorySaver.
+    """Build AgentCoreMemorySaver with a 50-conn pool so parallel evals + UI
+    streams don't spam ``Connection pool is full, discarding connection`` warnings.
+
+    Why this hack: AgentCoreEventClient hardcodes ``config=Config(retries=...)``
+    in its own ``__init__`` (see langgraph_checkpoint_aws/agentcore/helpers.py).
+    You can't override via kwargs without a "got multiple values for 'config'"
+    error, so we let it build the default client and then swap in a pool-sized
+    one on the proxy's internal ``_client`` slot.
 
     Args:
         memory_id: AgentCore memory resource ID.
         region: AWS region.
 
     Returns:
-        AgentCoreMemorySaver instance.
+        AgentCoreMemorySaver instance with pool size 50.
     """
+    import boto3
+    from botocore.config import Config
     from langgraph_checkpoint_aws import AgentCoreMemorySaver
 
     logger.info("Using AgentCoreMemorySaver: memory_id=%s region=%s", memory_id, region)
-    return AgentCoreMemorySaver(memory_id=memory_id, region_name=region)
+    saver = AgentCoreMemorySaver(memory_id=memory_id, region_name=region)
+    try:
+        pool_client = boto3.client(
+            "bedrock-agentcore",
+            region_name=region,
+            config=Config(
+                max_pool_connections=50,
+                retries={"max_attempts": 5, "mode": "standard"},
+            ),
+        )
+        # The chain is: saver.checkpoint_event_client -> .client (retry proxy)
+        # -> ._client (raw boto3). The raw client is the one with the pool.
+        saver.checkpoint_event_client.client._client = pool_client
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not swap saver client pool size: %s", exc)
+    return saver
 
 
 def _memory_client(region: str) -> Any:

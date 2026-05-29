@@ -24,6 +24,7 @@ dependencies = [
     # Without it, init_chat_model raises "Missing Dependency: Using the login
     # credential provider requires an additional dependency."
     "botocore[crt]>=1.42.0",
+    "playwright>=1.60.0",
 ]
 
 [project.scripts]

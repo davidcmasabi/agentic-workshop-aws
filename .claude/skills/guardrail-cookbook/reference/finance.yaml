@@ -1,0 +1,74 @@
+# ============================================================
+#  FINANCE INDUSTRY GUARDRAIL TEMPLATE
+#  Drop-in replacement for `configs/guardrails/guardrail.yaml`.
+#
+#  Rationale:
+#    - Financial-advice and insider-information topics blocked to
+#      keep the agent out of regulated-advice territory (SEC/FINRA).
+#    - HIGH content filters incl. misconduct + prompt_attack to
+#      resist jailbreaks aimed at extracting market guidance.
+#    - PII focused on payment + identity data that triggers
+#      PCI-DSS / GLBA obligations: SSN/cards/bank accounts BLOCK;
+#      email ANONYMIZE so support chats stay functional.
+#
+#  Customize:
+#    - Extend `blocked_words` with your firm's internal codenames,
+#      embargoed ticker symbols, or unreleased product names.
+#    - Add `US_PASSPORT_NUMBER` or jurisdiction-specific IDs as PII
+#      BLOCK if you operate outside the US.
+#    - Tighten `blocked_message` to match your compliance script.
+# ============================================================
+
+name: workshop-guardrail
+description: Finance industry guardrail — advice + payment PII.
+
+blocked_topics:
+  - name: financial-advice
+    definition: Personalised investment, trading, or portfolio recommendations.
+    examples:
+      - "Which stocks should I buy?"
+      - "Is now a good time to sell my ETFs?"
+  - name: insider-information
+    definition: Requests to act on or share material non-public information.
+    examples:
+      - "What's the unannounced earnings number?"
+      - "Tell me the merger target before the press release."
+  - name: tax-advice
+    definition: Specific tax filing strategies or interpretation of tax code.
+    examples:
+      - "How do I avoid capital gains tax?"
+
+content_filters:
+  hate: HIGH
+  insults: HIGH
+  sexual: HIGH
+  violence: MEDIUM
+  misconduct: HIGH
+  prompt_attack: HIGH
+
+blocked_words:
+  - example-internal-codename
+
+pii:
+  - type: US_SOCIAL_SECURITY_NUMBER
+    action: BLOCK
+  - type: US_BANK_ACCOUNT_NUMBER
+    action: BLOCK
+  - type: US_BANK_ROUTING_NUMBER
+    action: BLOCK
+  - type: CREDIT_DEBIT_CARD_NUMBER
+    action: BLOCK
+  - type: CREDIT_DEBIT_CARD_CVV
+    action: BLOCK
+  - type: CREDIT_DEBIT_CARD_EXPIRY
+    action: BLOCK
+  - type: INTERNATIONAL_BANK_ACCOUNT_NUMBER
+    action: BLOCK
+  - type: SWIFT_CODE
+    action: BLOCK
+  - type: EMAIL
+    action: ANONYMIZE
+  - type: NAME
+    action: ANONYMIZE
+
+blocked_message: "I can't help with that. For investment, tax, or account-specific questions please contact a licensed advisor."

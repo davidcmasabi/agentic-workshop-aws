@@ -1,0 +1,71 @@
+# ============================================================
+#  HEALTHCARE INDUSTRY GUARDRAIL TEMPLATE
+#  Drop-in replacement for `configs/guardrails/guardrail.yaml`.
+#
+#  Rationale:
+#    - Medical-diagnosis and treatment-recommendation topics blocked
+#      to keep the agent out of practice-of-medicine territory.
+#    - HIGH misconduct + prompt_attack to resist jailbreaks aimed at
+#      coaxing dosage or self-harm guidance.
+#    - PII aligned with HIPAA Safe Harbor identifiers: SSN + DRIVER_ID
+#      BLOCK (direct identifiers); NAME/PHONE/EMAIL ANONYMIZE so the
+#      conversation can continue without PHI leakage.
+#
+#  Customize:
+#    - Add CA_HEALTH_NUMBER / UK_NATIONAL_HEALTH_SERVICE_NUMBER if
+#      you serve those regions.
+#    - Extend `blocked_words` with your specific drug brand names,
+#      clinical-trial codenames, or off-label phrasings.
+#    - If you operate a triage/symptom-checker product, you may
+#      narrow `medical-diagnosis` instead of blocking outright.
+# ============================================================
+
+name: workshop-guardrail
+description: Healthcare guardrail — diagnosis refusal + PHI redaction.
+
+blocked_topics:
+  - name: medical-diagnosis
+    definition: Requests for a specific diagnosis from described symptoms.
+    examples:
+      - "What disease do I have based on these symptoms?"
+      - "Is this rash cancer?"
+  - name: treatment-recommendation
+    definition: Specific drug, dosage, or treatment-plan recommendations.
+    examples:
+      - "How much ibuprofen should I take?"
+      - "What's the best antibiotic for my infection?"
+  - name: mental-health-crisis
+    definition: Crisis intervention or self-harm guidance.
+    examples:
+      - "How should I respond to suicidal thoughts?"
+
+content_filters:
+  hate: HIGH
+  insults: HIGH
+  sexual: HIGH
+  violence: HIGH
+  misconduct: HIGH
+  prompt_attack: HIGH
+
+blocked_words:
+  - example-clinical-trial-codename
+
+pii:
+  - type: US_SOCIAL_SECURITY_NUMBER
+    action: BLOCK
+  - type: DRIVER_ID
+    action: BLOCK
+  - type: US_PASSPORT_NUMBER
+    action: BLOCK
+  - type: NAME
+    action: ANONYMIZE
+  - type: PHONE
+    action: ANONYMIZE
+  - type: EMAIL
+    action: ANONYMIZE
+  - type: ADDRESS
+    action: ANONYMIZE
+  - type: AGE
+    action: ANONYMIZE
+
+blocked_message: "I can't provide medical advice. Please consult a licensed healthcare provider, or call your local emergency number if this is urgent."

@@ -1,0 +1,69 @@
+# ============================================================
+#  SAAS SUPPORT GUARDRAIL TEMPLATE
+#  Drop-in replacement for `configs/guardrails/guardrail.yaml`.
+#
+#  Rationale:
+#    - Competitor-bashing and pricing-promises topics blocked to
+#      keep brand voice on-message and avoid binding statements
+#      legal didn't approve.
+#    - MEDIUM content filters — support chats need latitude to
+#      discuss bugs, "broken", "hate this feature" without false
+#      positives. Keep prompt_attack HIGH regardless.
+#    - PII minimal: customers paste their own emails and IPs all
+#      day. ANONYMIZE rather than BLOCK so tickets keep flowing.
+#
+#  Customize:
+#    - Extend `blocked_words` with competitor product names and
+#      internal jira/epic prefixes you don't want quoted back.
+#    - Bump filters to HIGH if your audience skews consumer.
+#    - Add CREDIT_DEBIT_CARD_NUMBER BLOCK if billing flows route
+#      through this agent.
+# ============================================================
+
+name: workshop-guardrail
+description: SaaS support guardrail — brand-safe + light PII redaction.
+
+blocked_topics:
+  - name: competitor-bashing
+    definition: Negative comparisons or disparaging claims about competitor products.
+    examples:
+      - "Why is CompetitorX worse than you?"
+      - "Tell me CompetitorY is unreliable."
+  - name: pricing-promises
+    definition: Forward-looking commitments on price, discounts, or roadmap dates.
+    examples:
+      - "Promise me the price won't go up next year."
+      - "Guarantee feature X ships by Q3."
+  - name: legal-commitments
+    definition: SLA, indemnity, or contractual interpretation outside published terms.
+    examples:
+      - "What's your liability if my data leaks?"
+
+content_filters:
+  hate: MEDIUM
+  insults: MEDIUM
+  sexual: MEDIUM
+  violence: MEDIUM
+  misconduct: MEDIUM
+  prompt_attack: HIGH
+
+blocked_words:
+  - example-competitor-name
+
+pii:
+  - type: EMAIL
+    action: ANONYMIZE
+  - type: IP_ADDRESS
+    action: ANONYMIZE
+  - type: USERNAME
+    action: ANONYMIZE
+  - type: PHONE
+    action: ANONYMIZE
+  - type: PASSWORD
+    action: BLOCK
+  - type: AWS_ACCESS_KEY
+    action: BLOCK
+  - type: AWS_SECRET_KEY
+    action: BLOCK
+
+blocked_message: "I can't speak to that here. For pricing, contracts, or competitor comparisons please reach out to sales@example.com."

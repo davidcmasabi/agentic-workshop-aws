@@ -46,9 +46,9 @@ Install these once:
 
 | Tool | Check | Notes |
 |------|-------|-------|
-| AWS CLI + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore, CodeBuild, S3 resources |
-| Terraform ≥ 1.9 | `terraform -version` | Provisions your environment |
-| `uv` | `uv --version` | Python package manager — [install](https://docs.astral.sh/uv/) |
+| [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) + credentials | `aws sts get-caller-identity` | Must allow creating IAM, ECR, Bedrock, AgentCore, CodeBuild, S3 resources |
+| [Terraform](https://developer.hashicorp.com/terraform/install) ≥ 1.9 | `terraform -version` | Provisions your environment |
+| [`uv`](https://docs.astral.sh/uv/getting-started/installation/) | `uv --version` | Python package manager |
 
 You do **not** need Docker locally — Step 8 builds the container in AWS CodeBuild.
 

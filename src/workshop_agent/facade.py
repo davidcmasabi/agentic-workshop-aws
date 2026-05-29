@@ -445,7 +445,12 @@ def _build_config(
             "thread_id": thread_id,
             "actor_id": actor_id,
         },
-        "metadata": {"actor_id": actor_id, "thread_id": thread_id},
+        "metadata": {
+            "actor_id": actor_id,
+            "thread_id": thread_id,
+            "langfuse_session_id": thread_id,
+            "langfuse_user_id": actor_id,
+        },
         "recursion_limit": recursion_limit,
     }
     if callbacks:

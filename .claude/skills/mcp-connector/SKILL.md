@@ -88,9 +88,21 @@ Run these BEFORE step 4 to isolate whether the problem is the server itself vs. 
 
 ## Remote deploy notes
 
-`stdio` MCPs do work in Remote (AgentCore Runtime): the `Dockerfile` provisions `nodejs`, `npm`, and `uv` so `npx` and `uvx` resolve inside the deploy image. The `fetch` server intentionally scopes its `PATH` env to `/usr/local/bin:/bin` to hide `node` from the subprocess (forces the pure-Python extractor path) — copy that pattern only if you understand why; for new stdio entries, leave `env: {}`.
+`stdio` MCPs can run in Remote (AgentCore Runtime) — the `Dockerfile` provisions `nodejs`, `npm`, and `uv` so `npx` and `uvx` resolve inside the deploy image — but the path has historically been flaky (subprocess lifecycle, `PATH` quirks, missing system libs the package assumes). **Prefer `streamable_http` for anything you intend to deploy.** Only use `stdio` in Remote when the server has no hosted URL and you have time to debug runtime failures.
 
-If you previously saw stdio MCPs silently disappear after deploy on an older image, that was the historical bug — the current Dockerfile fixes it. Re-run `scripts/deploy.sh` to get the patched image.
+The `fetch` server intentionally scopes its `PATH` env to `/usr/local/bin:/bin` to hide `node` from the subprocess (forces the pure-Python extractor path) — copy that pattern only if you understand why; for new stdio entries, leave `env: {}`.
+
+## Where to find MCP servers
+
+When the user asks for a server that does X but doesn't have a URL or package name in mind, point them at:
+
+- **Official catalog**: [github.com/modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers) — Anthropic-maintained reference servers (fetch, filesystem, memory, time, git, sqlite, postgres, etc.). Most are `stdio` via `npx` or `uvx`.
+- **Official docs**: [modelcontextprotocol.io](https://modelcontextprotocol.io) — protocol spec, SDKs, and an "Examples" section linking to verified servers.
+- **Community catalog**: [github.com/punkpeye/awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers) — large curated list grouped by category (browser automation, databases, search, cloud platforms). Verify maturity before adopting.
+- **AWS-specific**: the workshop ships [`aws-knowledge`](https://knowledge-mcp.global.api.aws/mcp) (`streamable_http`) which covers official AWS docs across all services — that is usually the right answer for AWS lookups.
+- **Vendor pages**: many SaaS vendors host their own MCP endpoints. Search `"<vendor> mcp"` or check the vendor's developer docs — e.g. Context7, DeepWiki, GitHub, Linear, Notion all publish either a hosted URL or an official npm/pypi package.
+
+Pick a server whose maintenance signal is strong (recent commits, an organization owner, documented release tags). Pin the package version in the stdio `args:` once you confirm it works — MCP servers iterate fast and yesterday's working entry can break tomorrow.
 
 ## Resilience: one bad entry no longer kills the others
 

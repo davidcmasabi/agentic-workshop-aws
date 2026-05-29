@@ -56,11 +56,11 @@ echo ""
 SESSION_ID="smoke-$(uuidgen | tr -d '-' | head -c 32)"
 echo "[1/3] Invoking runtime with session ${SESSION_ID} ..."
 
-PAYLOAD_FILE="$(mktemp /tmp/smoke_payload_XXXXXX.json)"
+PAYLOAD_FILE="$(mktemp -t smoke_payload)"
 printf '{"prompt":"%s","thread_id":"%s","actor_id":"smoke_tester"}' \
   "${SMOKE_PROMPT}" "${SESSION_ID}" > "${PAYLOAD_FILE}"
 
-RESPONSE_FILE="$(mktemp /tmp/smoke_response_XXXXXX.json)"
+RESPONSE_FILE="$(mktemp -t smoke_response)"
 
 aws bedrock-agentcore invoke-agent-runtime \
   --agent-runtime-arn "${RUNTIME_ARN}" \

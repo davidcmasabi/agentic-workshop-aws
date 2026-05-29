@@ -522,21 +522,36 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
     """
     _ = agent
 
+    status_container = st.empty()
     token_container = st.empty()
     full_response = ""
     tool_status: list[str] = []
     paused_for_hitl = False
+
+    def _set_status(text: str) -> None:
+        if text:
+            status_container.markdown(f":hourglass_flowing_sand: _{text}_")
+        else:
+            status_container.empty()
+
+    # Render an immediate "thinking" indicator so the UI never looks frozen
+    # before the first SSE event arrives — important in remote mode where the
+    # first event can be several seconds away while the model warms up.
+    _set_status("Thinking…")
 
     try:
         for event in agent.stream(user_input, thread_id=thread_id):
             event_type = event.get("type", "")
 
             if event_type == "token":
+                if not full_response:
+                    _set_status("Generating answer…")
                 full_response += event.get("content", "")
                 token_container.markdown(full_response + "...")
 
             elif event_type == "tool_call":
                 tool_name = event.get("tool_name", "?")
+                _set_status(f"Running tool: **{tool_name}** — this may take a moment")
                 tool_status.append(f"Using tool: **{tool_name}**")
                 token_container.markdown(
                     full_response + "\n\n" + "\n".join(f"_{s}_" for s in tool_status)
@@ -544,6 +559,7 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
 
             elif event_type == "tool_result":
                 tool_name = event.get("tool_name", "?")
+                _set_status(f"Got result from **{tool_name}** — thinking…")
                 tool_status.append(f"Got result from: **{tool_name}**")
                 token_container.markdown(
                     full_response + "\n\n" + "\n".join(f"_{s}_" for s in tool_status)
@@ -552,6 +568,7 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
             elif event_type == "hitl_approval":
                 st.session_state.pending_hitl = event
                 paused_for_hitl = True
+                _set_status("")
                 if full_response.strip():
                     st.session_state.messages.append(
                         {"role": "assistant", "content": full_response}
@@ -565,6 +582,7 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
                 full_response = event.get("content", full_response)
 
             elif event_type == "error":
+                _set_status("")
                 error_msg = event.get("message", "An unknown error occurred.")
                 token_container.error(f"Something went wrong: {error_msg}")
                 st.session_state.messages.append(
@@ -573,11 +591,14 @@ def _stream_response(agent: object, user_input: str, thread_id: str) -> None:
                 return
 
     except Exception as exc:
+        _set_status("")
         token_container.error(f"Connection error: {exc}")
         st.session_state.messages.append(
             {"role": "assistant", "content": f"I encountered an error: {exc}"}
         )
         return
+
+    _set_status("")
 
     # Pausing for HITL is not "no answer" — don't pollute the chat with a
     # fallback bubble that hides the approval card the user is about to act on.

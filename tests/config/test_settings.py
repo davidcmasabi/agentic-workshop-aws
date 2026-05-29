@@ -49,7 +49,16 @@ class TestAgentConfig:
         assert not hasattr(config, "agentcore_memory_id")
         assert not hasattr(config, "bedrock_guardrail_id")
         assert not hasattr(config, "agentcore_runtime_arn")
-        assert not hasattr(config, "langfuse_host")
+
+    def test_langfuse_host_defaults_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("LANGFUSE_HOST", raising=False)
+        config = AgentConfig(_env_file=None)  # type: ignore[call-arg]
+        assert config.langfuse_host == ""
+
+    def test_langfuse_host_reads_from_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("LANGFUSE_HOST", "https://cloud.eu.langfuse.com")
+        config = AgentConfig(_env_file=None)  # type: ignore[call-arg]
+        assert config.langfuse_host == "https://cloud.eu.langfuse.com"
 
 
 if __name__ == "__main__":

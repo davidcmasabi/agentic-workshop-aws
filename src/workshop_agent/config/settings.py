@@ -24,6 +24,9 @@ class AgentConfig(BaseSettings):
     # Langfuse secrets — the only values kept in .env
     langfuse_public_key: str = Field(default="", alias="LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key: str = Field(default="", alias="LANGFUSE_SECRET_KEY")
+    # Optional host override: US=https://cloud.langfuse.com, EU=https://cloud.eu.langfuse.com.
+    # Keys MUST belong to the same region as the host or Langfuse will return 401.
+    langfuse_host: str = Field(default="", alias="LANGFUSE_HOST")
 
     model_config = {
         "env_file": ".env",

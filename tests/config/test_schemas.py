@@ -23,12 +23,10 @@ from workshop_agent.config.schemas import (
     HITLApprovalEvent,
     HITLConfig,
     JudgeConfig,
-    LangfuseConfig,
     LangfuseHarnessConfig,
     MCPServerEntry,
     ModelEntry,
     ModelsConfig,
-    ObservabilityConfig,
     PathsConfig,
     RegistryInfo,
     TokenEvent,
@@ -197,17 +195,16 @@ class TestHITLConfig:
         assert "delete_file" in hitl.approval_required_tools
 
 
-class TestObservabilityConfig:
-    def test_langfuse_disabled_by_default(self) -> None:
-        obs = ObservabilityConfig()
-        assert obs.langfuse.enabled is False
-
-    def test_langfuse_enabled(self) -> None:
-        obs = ObservabilityConfig(langfuse=LangfuseConfig(enabled=True))
-        assert obs.langfuse.enabled is True
-
-
 class TestUserConfig:
+    def test_ignores_legacy_observability_block(self) -> None:
+        """Old yamls with observability.langfuse.enabled load without error."""
+        data = {
+            "user_name": "legacy",
+            "observability": {"langfuse": {"enabled": True}},
+        }
+        user = UserConfig.model_validate(data)
+        assert user.user_name == "legacy"
+
     def test_minimal_valid(self) -> None:
         user = UserConfig(user_name="test-user")
         assert user.user_name == "test-user"

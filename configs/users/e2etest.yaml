@@ -40,8 +40,7 @@ mcp_servers:
 # Load the skills in the skills/ folder.
 skills_enabled: true
 
-# Observability. AgentCore tracing is always on. Enable Langfuse to also
-# send traces there — then put your keys in .env.
-observability:
-  langfuse:
-    enabled: false
+# Observability: Langfuse tracing is toggled by keys, not config.
+# Put LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in .env to enable.
+# To override the default host (US), set LANGFUSE_HOST=https://cloud.eu.langfuse.com
+# in .env for EU-region accounts. Keys MUST match the host region or you will get 401.

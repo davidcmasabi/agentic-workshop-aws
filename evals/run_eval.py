@@ -111,10 +111,7 @@ def _aggregate_criterion_scores(
             name = score_entry.get("criterion", "")
             if name in totals:
                 totals[name].append(float(score_entry.get("score", 0)))
-    return {
-        name: round(sum(vals) / len(vals), 2) if vals else 0.0
-        for name, vals in totals.items()
-    }
+    return {name: round(sum(vals) / len(vals), 2) if vals else 0.0 for name, vals in totals.items()}
 
 
 def _build_summary(
@@ -135,9 +132,7 @@ def _build_summary(
         Summary dict with overall stats and pass/fail verdict.
     """
     overall_avg = round(
-        sum(criterion_averages.values()) / len(criterion_averages)
-        if criterion_averages
-        else 0.0,
+        sum(criterion_averages.values()) / len(criterion_averages) if criterion_averages else 0.0,
         2,
     )
     passed = overall_avg >= pass_threshold
@@ -326,17 +321,29 @@ def _judge_single_case(
     }
 
 
-def _build_agent(model_override: str | None = None) -> Any:
-    """Build and return a WorkshopAgent instance for evaluation.
+def _build_agent(model_override: str | None = None, mode: str = "local") -> Any:
+    """Build and return an agent instance for evaluation.
 
     Args:
         model_override: Optional model alias (haiku | nova-lite | sonnet-4.6)
             that overrides the configured ``model_alias`` in user yaml. ``None``
-            falls back to the configured model.
+            falls back to the configured model. Ignored when mode is "remote".
+        mode: "local" for in-process WorkshopAgent; "remote" for deployed
+            AgentCore Runtime via RemoteWorkshopAgent.
 
     Returns:
-        Ready-to-use WorkshopAgent instance.
+        Ready-to-use agent instance.
     """
+    if mode == "remote":
+        if model_override:
+            logger.info(
+                "model_override=%r is ignored in remote mode (deployed model is fixed)",
+                model_override,
+            )
+        from workshop_agent.remote import RemoteWorkshopAgent
+
+        return RemoteWorkshopAgent.from_env()
+
     from workshop_agent import WorkshopAgent
 
     return WorkshopAgent.from_env(model_override=model_override or None)
@@ -390,6 +397,7 @@ async def _process_all_cases_async(
     criteria: list[dict],
     judge_model_id: str,
     agent_model_override: str | None = None,
+    mode: str = "local",
 ) -> list[dict]:
     """Async core: run cases concurrently using asyncio + semaphore.
 
@@ -402,11 +410,12 @@ async def _process_all_cases_async(
         criteria: Criteria list from judge.yaml.
         judge_model_id: Model alias or Bedrock ID for the judge.
         agent_model_override: Optional agent model alias override.
+        mode: "local" or "remote" — passed to _build_agent.
 
     Returns:
         List of per-case result dicts in dataset order.
     """
-    agent = _build_agent(model_override=agent_model_override)
+    agent = _build_agent(model_override=agent_model_override, mode=mode)
     run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
 
     max_workers = int(os.environ.get("EVAL_MAX_WORKERS", "10"))
@@ -420,7 +429,12 @@ async def _process_all_cases_async(
             logger.info("Running case %d/%d: %s", i + 1, len(dataset), case_id)
             return await asyncio.to_thread(
                 _run_case_with_error_handling,
-                case, case_id, thread_id, agent, criteria, judge_model_id,
+                case,
+                case_id,
+                thread_id,
+                agent,
+                criteria,
+                judge_model_id,
             )
 
     tasks = [_run_one(i, case) for i, case in enumerate(dataset)]
@@ -432,6 +446,7 @@ def _process_all_cases(
     criteria: list[dict],
     judge_model_id: str,
     agent_model_override: str | None = None,
+    mode: str = "local",
 ) -> list[dict]:
     """Run every dataset case through the agent and then the judge.
 
@@ -445,14 +460,13 @@ def _process_all_cases(
         criteria: Criteria list from judge.yaml.
         judge_model_id: Model alias or Bedrock ID for the judge.
         agent_model_override: Optional agent model alias override.
+        mode: "local" or "remote" — controls which agent backend is used.
 
     Returns:
         List of per-case result dicts in dataset order.
     """
     return asyncio.run(
-        _process_all_cases_async(
-            dataset, criteria, judge_model_id, agent_model_override
-        )
+        _process_all_cases_async(dataset, criteria, judge_model_id, agent_model_override, mode=mode)
     )
 
 
@@ -466,6 +480,7 @@ def run_evaluation(
     agent_model_override: str | None = None,
     judge_model_override: str | None = None,
     dataset_override: str | None = None,
+    mode: str = "local",
 ) -> dict:
     """Run the full LLM-as-judge evaluation pipeline.
 
@@ -475,11 +490,16 @@ def run_evaluation(
 
     Args:
         judge_config_path: Path to judge.yaml relative to the repo root.
+        agent_model_override: Optional model alias override for the agent.
+        judge_model_override: Optional model alias override for the judge.
+        dataset_override: Optional path to a dataset YAML file.
+        mode: "local" to run against the in-process WorkshopAgent, or "remote"
+            to invoke the deployed AgentCore Runtime via RemoteWorkshopAgent.
 
     Returns:
         Summary dict with keys: total_cases, passed_cases, overall_average,
         criterion_averages, pass_threshold, passed, elapsed_seconds,
-        json_report_path, markdown_report_path.
+        json_report_path, markdown_report_path, mode.
     """
     import time
 
@@ -513,6 +533,7 @@ def run_evaluation(
         criteria,
         effective_judge_model,
         agent_model_override=agent_model_override,
+        mode=mode,
     )
     elapsed = time.monotonic() - start
 
@@ -527,7 +548,7 @@ def run_evaluation(
     summary["agent_model"] = agent_model_override or "(user config default)"
     summary["judge_model"] = effective_judge_model
     summary["dataset"] = effective_dataset_path
-    summary["mode"] = "local"
+    summary["mode"] = mode
 
     verdict = "PASSED" if summary["passed"] else "FAILED"
     logger.info(

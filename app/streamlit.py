@@ -49,6 +49,7 @@ def _check_env_ready() -> tuple[bool, str]:
         Tuple of (ready: bool, message: str).
     """
     import sys
+
     repo_root_check = Path(__file__).resolve().parents[1]
     if str(repo_root_check / "src") not in sys.path:
         sys.path.insert(0, str(repo_root_check / "src"))
@@ -63,6 +64,7 @@ def _check_env_ready() -> tuple[bool, str]:
 
     try:
         from workshop_agent.config.loader import load_harness_config
+
         harness = load_harness_config(config_path)
         if not harness.active_user:
             return False, (
@@ -119,6 +121,7 @@ def _init_session_state() -> None:
         "eval_running": False,
         "eval_agent_model": None,
         "eval_judge_model": "sonnet-4.6",
+        "eval_mode": "local",
         "active_tab": "Chat",
     }
     for key, value in defaults.items():
@@ -258,11 +261,7 @@ def _extract_session_created(session: object) -> str | None:
     """Pull a createdAt-style timestamp from a session summary, if present."""
     if not isinstance(session, dict):
         return None
-    raw = (
-        session.get("createdAt")
-        or session.get("created_at")
-        or session.get("CreatedAt")
-    )
+    raw = session.get("createdAt") or session.get("created_at") or session.get("CreatedAt")
     if raw is None:
         return None
     if hasattr(raw, "isoformat"):
@@ -279,12 +278,7 @@ def _extract_session_id(session: object) -> str:
     if isinstance(session, str):
         return session
     if isinstance(session, dict):
-        return (
-            session.get("session_id")
-            or session.get("sessionId")
-            or session.get("id")
-            or ""
-        )
+        return session.get("session_id") or session.get("sessionId") or session.get("id") or ""
     return str(session)
 
 
@@ -410,9 +404,7 @@ def _render_chat_history() -> None:
         content = msg["content"]
         if isinstance(content, list):
             # Defensive: a list of content blocks slipped through. Flatten.
-            content = "".join(
-                b.get("text", "") if isinstance(b, dict) else str(b) for b in content
-            )
+            content = "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
         with st.chat_message(msg["role"]):
             st.markdown(content)
 
@@ -725,6 +717,7 @@ def _run_evaluation_and_store(
     agent_model_override: str | None,
     judge_model_override: str | None,
     dataset_override: str | None,
+    mode: str = "local",
 ) -> None:
     """Run the evaluation and store the result in session state.
 
@@ -732,6 +725,7 @@ def _run_evaluation_and_store(
         agent_model_override: Model alias to test, or None for user-config default.
         judge_model_override: Model alias for the judge, or None for judge.yaml default.
         dataset_override: Path to a dataset YAML, or None for judge.yaml's default.
+        mode: "local" or "remote" — which agent backend to evaluate.
     """
     sys.path.insert(0, str(_REPO_ROOT))
     from evals.run_eval import run_evaluation
@@ -741,8 +735,11 @@ def _run_evaluation_and_store(
             agent_model_override=agent_model_override,
             judge_model_override=judge_model_override,
             dataset_override=dataset_override,
+            mode=mode,
         )
         st.session_state.eval_summary = summary
+    except RuntimeError as exc:
+        st.session_state.eval_summary = {"error": str(exc), "runtime_error": True}
     except Exception as exc:
         st.session_state.eval_summary = {"error": str(exc)}
     finally:
@@ -823,27 +820,115 @@ def _render_eval_dataset_picker() -> str | None:
     return None if chosen == label_for_default else chosen
 
 
+_EVAL_MODE_OPTIONS = ["local", "remote"]
+_EVAL_MODE_LABELS = {
+    "local": "Local (in this Streamlit process)",
+    "remote": "Remote (deployed AgentCore Runtime)",
+}
+
+
+def _render_eval_mode_picker() -> str:
+    """Render the eval mode picker and return the selected mode.
+
+    Returns:
+        Selected mode string ("local" or "remote").
+    """
+    mode = st.radio(
+        "Run against",
+        options=_EVAL_MODE_OPTIONS,
+        format_func=lambda m: _EVAL_MODE_LABELS.get(m, m),
+        index=_EVAL_MODE_OPTIONS.index(st.session_state.eval_mode),
+        key="eval_mode_picker",
+        horizontal=True,
+        help=(
+            "Local runs the agent inside this Streamlit process for fast iteration. "
+            "Remote invokes your deployed AgentCore Runtime (requires aws.runtime_arn)."
+        ),
+    )
+    st.session_state.eval_mode = mode
+    return mode
+
+
+def _build_eval_description(mode: str) -> str:
+    """Build the introductory description for the evaluation tab.
+
+    Args:
+        mode: Selected evaluation mode ("local" or "remote").
+
+    Returns:
+        Markdown description string reflecting the current mode.
+    """
+    if mode == "remote":
+        target = "**remote** deployed AgentCore Runtime"
+    else:
+        target = "**local** agent (in this Streamlit process)"
+    return (
+        f"This evaluation tests the {target}. "
+        "The *judge config* `configs/eval/judge.yaml` defines the **rubric** "
+        "(criteria + pass threshold) and points at a **dataset** file under "
+        "`evals/datasets/` — that dataset holds the actual test questions. "
+        "Pick a dataset, the model under test, and the judge model below."
+    )
+
+
+def _build_eval_caption(agent_model: str, judge_model: str, dataset_short: str, mode: str) -> str:
+    """Build the caption shown below the pickers.
+
+    Args:
+        agent_model: Model alias being tested.
+        judge_model: Model alias used as judge.
+        dataset_short: Short name for the dataset file.
+        mode: "local" or "remote".
+
+    Returns:
+        Caption string.
+    """
+    mode_label = _EVAL_MODE_LABELS.get(mode, mode)
+    agent_label = _MODEL_LABELS.get(agent_model, agent_model)
+    judge_label = _MODEL_LABELS.get(judge_model, judge_model)
+    return (
+        f"Will test **{agent_label}**, "
+        f"judged by **{judge_label}**, "
+        f"on questions from `{dataset_short}`, "
+        f"via **{mode_label}**."
+    )
+
+
+def _render_eval_error(summary: dict) -> None:
+    """Display an error message for a failed evaluation run.
+
+    Args:
+        summary: Summary dict containing 'error' key.
+    """
+    is_runtime_error = summary.get("runtime_error", False)
+    error_text = summary["error"]
+    if is_runtime_error and "runtime_arn" in error_text:
+        st.error(
+            "Remote evaluation requires a deployed AgentCore Runtime. "
+            "Your user config has no `aws.runtime_arn` set — deploy first with "
+            "`scripts/deploy.sh`, then update your config with `bootstrap_user.py --skip-apply`. "
+            f"Details: {error_text}"
+        )
+    else:
+        st.error(
+            f"The evaluation could not complete: {error_text}. "
+            "Make sure your AWS credentials are configured and try again."
+        )
+
+
 def _render_eval_tab() -> None:
     """Render the evaluation tab with model pickers, run button, and results."""
     st.markdown("## Check How Well the Agent Is Doing")
-    st.markdown(
-        "This evaluation tests the **local** agent (in this Streamlit process — "
-        "not the deployed AgentCore Runtime). The *judge config* "
-        "`configs/eval/judge.yaml` defines the **rubric** (criteria + pass "
-        "threshold) and points at a **dataset** file under `evals/datasets/` — "
-        "that dataset holds the actual test questions. Pick a dataset, the "
-        "model under test, and the judge model below."
-    )
+
+    mode = _render_eval_mode_picker()
+
+    st.markdown(_build_eval_description(mode))
 
     agent_model, judge_model = _render_eval_model_pickers()
     dataset_path = _render_eval_dataset_picker()
 
     dataset_short = Path(dataset_path).name if dataset_path else "judge.yaml default"
-    st.caption(
-        f"➡️  Will test **{_MODEL_LABELS.get(agent_model, agent_model)}**, "
-        f"judged by **{_MODEL_LABELS.get(judge_model, judge_model)}**, "
-        f"on questions from `{dataset_short}`, running locally."
-    )
+    st.caption(_build_eval_caption(agent_model, judge_model, dataset_short, mode))
 
     col_run, col_clear = st.columns([2, 1])
     with col_run:
@@ -865,21 +950,16 @@ def _render_eval_tab() -> None:
             "Running evaluation — this may take a minute or two while the agent "
             "answers each question and the grader scores each response..."
         ):
-            _run_evaluation_and_store(agent_model, judge_model, dataset_path)
+            _run_evaluation_and_store(agent_model, judge_model, dataset_path, mode=mode)
         st.rerun()
 
     summary = st.session_state.eval_summary
     if summary is None:
-        st.info(
-            "No results yet. Click 'Run evaluation' to test the agent and see its scores."
-        )
+        st.info("No results yet. Click 'Run evaluation' to test the agent and see its scores.")
         return
 
     if "error" in summary:
-        st.error(
-            f"The evaluation could not complete: {summary['error']}. "
-            "Make sure your AWS credentials are configured and try again."
-        )
+        _render_eval_error(summary)
         return
 
     _render_eval_summary(summary)
@@ -897,7 +977,8 @@ def _render_mode_picker() -> str:
         "Where should the agent run?",
         options=["local", "remote"],
         format_func=lambda m: (
-            "Local (in this Streamlit process)" if m == "local"
+            "Local (in this Streamlit process)"
+            if m == "local"
             else "Remote (deployed AgentCore Runtime)"
         ),
         index=0 if st.session_state.selected_mode == "local" else 1,

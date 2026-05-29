@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 logger = logging.getLogger(__name__)
 
 
@@ -141,9 +143,34 @@ def list_sessions(
         client = _memory_client(region)
         response = client.list_sessions(memory_id=memory_id, actor_id=actor_id)
         return _normalize_session_list(response)
+    except ClientError as exc:
+        if _is_actor_not_found(exc):
+            logger.debug("No sessions yet for actor %s (not created until first event)", actor_id)
+            return []
+        logger.error("list_sessions failed: %s", exc)
+        return []
     except Exception as exc:
         logger.error("list_sessions failed: %s", exc)
         return []
+
+
+def _is_actor_not_found(exc: ClientError) -> bool:
+    """Return True when a ClientError signals an unknown actor (fresh user).
+
+    AgentCore raises ResourceNotFoundException with a message containing
+    "Actor" and "not found" before the actor's first event is written.
+
+    Args:
+        exc: A botocore ClientError to inspect.
+
+    Returns:
+        True if the error represents a missing actor, False otherwise.
+    """
+    code = exc.response.get("Error", {}).get("Code", "")
+    message = exc.response.get("Error", {}).get("Message", "")
+    return code == "ResourceNotFoundException" and (
+        "Actor" in message or "not found" in message.lower()
+    )
 
 
 def _normalize_session_list(response: object) -> list[dict]:
@@ -190,6 +217,12 @@ def get_session_history(
             actor_id=actor_id,
         )
         return _normalize_event_list(response)
+    except ClientError as exc:
+        if _is_actor_not_found(exc):
+            logger.debug("No sessions yet for actor %s (not created until first event)", actor_id)
+            return []
+        logger.error("get_session_history failed: %s", exc)
+        return []
     except Exception as exc:
         logger.error("get_session_history failed: %s", exc)
         return []
@@ -206,10 +239,7 @@ def _normalize_event_list(response: object) -> list[dict]:
         return []
     if isinstance(response, dict):
         events = (
-            response.get("events")
-            or response.get("eventSummaries")
-            or response.get("Events")
-            or []
+            response.get("events") or response.get("eventSummaries") or response.get("Events") or []
         )
         return list(events)
     if isinstance(response, list):

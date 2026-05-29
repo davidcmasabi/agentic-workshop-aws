@@ -29,6 +29,7 @@ def resolve_repo_path(value: str | Path) -> Path:
     p = Path(value)
     return p if p.is_absolute() else (_REPO_ROOT / p).resolve()
 
+
 # ---------------------------------------------------------------------------
 # Agent state
 # ---------------------------------------------------------------------------
@@ -129,9 +130,7 @@ class HarnessConfig(BaseModel):
     models: ModelsConfig | None = None
     agent: AgentSection = Field(default_factory=AgentSection)
     paths: PathsConfig = Field(default_factory=PathsConfig)
-    observability: HarnessObservabilityConfig = Field(
-        default_factory=HarnessObservabilityConfig
-    )
+    observability: HarnessObservabilityConfig = Field(default_factory=HarnessObservabilityConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -193,20 +192,12 @@ class GuardrailsApplyConfig(BaseModel):
         return value
 
 
-class LangfuseConfig(BaseModel):
-    """Langfuse observability settings."""
-
-    enabled: bool = Field(default=False)
-
-
-class ObservabilityConfig(BaseModel):
-    """Observability settings block."""
-
-    langfuse: LangfuseConfig = Field(default_factory=LangfuseConfig)
-
-
 class UserConfig(BaseModel):
-    """Loaded from configs/users/<user>.yaml."""
+    """Loaded from configs/users/<user>.yaml.
+
+    Unknown keys (e.g. legacy ``observability.langfuse.enabled``) are silently
+    ignored so that old yaml files keep loading without errors.
+    """
 
     user_name: str = Field(description="Unique user name, kebab-case")
     model: str = Field(default="haiku", description="haiku | nova-lite | sonnet-4.6")
@@ -216,7 +207,8 @@ class UserConfig(BaseModel):
     guardrails: GuardrailsApplyConfig = Field(default_factory=GuardrailsApplyConfig)
     mcp_servers: list[str] = Field(default_factory=list)
     skills_enabled: bool = Field(default=True)
-    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+
+    model_config = {"extra": "ignore"}
 
 
 # ---------------------------------------------------------------------------

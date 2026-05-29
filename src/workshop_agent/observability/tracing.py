@@ -14,9 +14,11 @@ Strategy (intentional, simple):
   ``LANGFUSE_SECRET_KEY`` are present in the environment. No yaml flag, no
   ceremony — keys in ``.env`` is the toggle.
 
-The ``observability.langfuse.enabled`` field in user yaml is now ignored;
-presence of keys is the contract. The field is kept on the schema for back-
-compat with existing user yamls but has no effect.
+The ``observability.langfuse.enabled`` field has been removed from user yaml;
+presence of keys is the contract. If you see a 401 from the OTLP exporter,
+your keys belong to a different Langfuse region than the configured host —
+set LANGFUSE_HOST to match: US=https://cloud.langfuse.com,
+EU=https://cloud.eu.langfuse.com.
 """
 
 from __future__ import annotations
@@ -44,9 +46,9 @@ def setup_tracing(
     manager, so per-call injection is the only supported path.
 
     Args:
-        env_config: Secret config (Langfuse keys from .env).
-        user_config: Per-user config (ignored for tracing now, kept for parity).
-        harness_config: Harness config (Langfuse host from config.yaml).
+        env_config: Secret config (Langfuse keys and optional host from .env).
+        user_config: Per-user config (kept for signature parity; not used for tracing).
+        harness_config: Harness config (Langfuse host default from config.yaml).
     """
     del user_config  # kept for signature parity; presence of keys is the toggle now
 
@@ -97,11 +99,45 @@ def _setup_langfuse_if_keys_present(
         )
         return None
 
-    # Env var wins over config.yaml — region of keys MUST match host.
-    langfuse_host = (
-        os.environ.get("LANGFUSE_HOST")
-        or harness_config.observability.langfuse.host
+    langfuse_host = _resolve_langfuse_host(env_config, harness_config)
+    return _init_langfuse_handler(env_config, langfuse_host)
+
+
+def _resolve_langfuse_host(
+    env_config: AgentConfig,
+    harness_config: HarnessConfig,
+) -> str:
+    """Resolve Langfuse host with precedence: .env > config.yaml default.
+
+    Args:
+        env_config: Settings with optional LANGFUSE_HOST from .env.
+        harness_config: Harness config with the default host.
+
+    Returns:
+        The resolved Langfuse host URL.
+    """
+    host = env_config.langfuse_host or harness_config.observability.langfuse.host
+    logger.info(
+        "Langfuse host resolved to: %s  "
+        "(US keys: https://cloud.langfuse.com, EU keys: https://cloud.eu.langfuse.com). "
+        "A subsequent 401 from the OTLP exporter means your LANGFUSE_PUBLIC_KEY / "
+        "LANGFUSE_SECRET_KEY do not match this host's region — set LANGFUSE_HOST in "
+        ".env to the correct region endpoint.",
+        host,
     )
+    return host
+
+
+def _init_langfuse_handler(env_config: AgentConfig, langfuse_host: str) -> Any | None:
+    """Import and initialise the Langfuse v3 CallbackHandler.
+
+    Args:
+        env_config: Secrets config carrying public/secret keys.
+        langfuse_host: Resolved Langfuse host URL.
+
+    Returns:
+        A ``CallbackHandler`` instance, or ``None`` on import/init failure.
+    """
     try:
         from langfuse import Langfuse
         from langfuse.langchain import CallbackHandler
@@ -115,9 +151,7 @@ def _setup_langfuse_if_keys_present(
         logger.info("Langfuse tracing enabled (host=%s)", langfuse_host)
         return handler
     except ImportError as exc:
-        logger.warning(
-            "Langfuse v3 SDK not installed (%s); run `uv sync` to enable.", exc
-        )
+        logger.warning("Langfuse v3 SDK not installed (%s); run `uv sync` to enable.", exc)
         return None
     except Exception as exc:
         logger.error("Langfuse setup failed: %s", exc)

@@ -14,6 +14,8 @@ before authoring anything new.
 
 ## Anatomy of a workshop tool
 
+**Simple (single primitive arg) — stdlib types:**
+
 ```python
 # tools/word_count.py
 from langchain_core.tools import tool
@@ -38,16 +40,100 @@ def word_count(text: str) -> str:
         return f"word_count failed: {exc}"
 ```
 
+**Structured (multiple args, validation, defaults) — Pydantic schema:**
+
+Reach for Pydantic the moment your tool takes more than one argument,
+needs validation (ranges, enums, regex), has optional fields with
+defaults, or returns structured data. Pydantic generates the JSON
+schema the model uses to fill the call — better field descriptions
+and constraints mean better tool-call accuracy.
+
+```python
+# tools/create_calendar_event.py
+from datetime import datetime
+from typing import Literal
+
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
+
+class CreateEventInput(BaseModel):
+    """Schema for create_calendar_event arguments.
+
+    Each Field(description=...) is surfaced to the model in the
+    generated JSON schema — write them like inline prompts.
+    """
+
+    title: str = Field(
+        description="Short event title shown on the calendar. Max 80 chars.",
+        max_length=80,
+    )
+    start: datetime = Field(
+        description="Event start time, ISO-8601 with timezone."
+    )
+    duration_minutes: int = Field(
+        default=30,
+        ge=5,
+        le=480,
+        description="Event length in minutes. 5–480.",
+    )
+    visibility: Literal["private", "team", "public"] = Field(
+        default="team",
+        description="Who can see the event.",
+    )
+    attendees: list[str] = Field(
+        default_factory=list,
+        description="Email addresses to invite.",
+    )
+
+
+@tool(args_schema=CreateEventInput)
+def create_calendar_event(
+    title: str,
+    start: datetime,
+    duration_minutes: int = 30,
+    visibility: Literal["private", "team", "public"] = "team",
+    attendees: list[str] | None = None,
+) -> str:
+    """Create a calendar event for the active user.
+
+    Use this when the user asks to schedule, book, or block time —
+    anything that should appear on a calendar.
+
+    Returns:
+        A short confirmation string with the created event's id.
+    """
+    try:
+        # ... actual implementation ...
+        return f"Created '{title}' at {start.isoformat()} ({duration_minutes}m)."
+    except Exception as exc:  # noqa: BLE001
+        return f"create_calendar_event failed: {exc}"
+```
+
+Two things to notice:
+
+- `@tool(args_schema=CreateEventInput)` binds the Pydantic model as the
+  schema the LLM sees. Validation runs **before** your function body —
+  invalid args produce a structured error the model can recover from.
+- Each `Field(description=...)` is essentially a per-argument prompt
+  to the LLM. Vague descriptions → vague tool calls. Sharp descriptions
+  with units, formats, and bounds → high tool-call accuracy.
+
 Required pieces, in order:
 1. File at `tools/<snake_case_name>.py`. One tool per file is the norm.
 2. `from langchain_core.tools import tool`.
-3. `@tool` decorator directly above the function.
+3. `@tool` decorator (or `@tool(args_schema=YourSchema)`) above the function.
 4. Function name in `snake_case` — **this is the exact string the agent
    sees and matches against the user's intent**.
-5. Typed signature: every argument annotated (stdlib types or Pydantic
-   models for structured input).
+5. Typed signature: every argument annotated.
+   - Single primitive arg → stdlib types are fine (`str`, `int`, `list[str]`).
+   - Two or more args, defaults, validation, or structured input → use a
+     `pydantic.BaseModel` schema and bind it via `@tool(args_schema=...)`.
 6. Google-style docstring with `Args:` and `Returns:` sections (omit
-   `Args:` for zero-argument tools — keep `Returns:`).
+   `Args:` for zero-argument tools — keep `Returns:`). When you use a
+   Pydantic schema, the per-field `description=` already documents the
+   args — keep the function docstring focused on **purpose** and
+   **return shape**.
 7. `try/except` wrapping the body; return an error string, never raise.
 
 ## The 5-rule authoring procedure
@@ -62,10 +148,15 @@ Walk these in order on every tool. Skip none.
    call. Include a *"Use this when …"* line aimed at the agent, then
    `Args:` and `Returns:` blocks. No docstring → the agent has nothing
    to route on and the tool will silently never fire.
-3. **Type every argument.** Use stdlib (`str`, `int`, `list[str]`)
-   or define a `pydantic.BaseModel` for anything structured. Untyped
-   args degrade tool-calling accuracy because the model can't generate
-   a valid JSON schema for the args.
+3. **Type every argument, and prefer Pydantic for anything non-trivial.**
+   Untyped args degrade tool-calling accuracy because the model can't
+   generate a valid JSON schema. For a single primitive arg, stdlib
+   types (`str`, `int`, `list[str]`) are fine. For 2+ args, defaults,
+   enums (`Literal[...]`), bounds (`ge=`, `le=`, `max_length=`), or
+   structured input, define a `pydantic.BaseModel` and bind it with
+   `@tool(args_schema=YourSchema)` — see the structured example above.
+   Each `Field(description="…")` is a per-argument prompt the LLM
+   reads; sharper descriptions → sharper tool calls.
 4. **Fail soft.** Wrap the body in `try/except Exception as exc` and
    `return f"<tool_name> failed: {exc}"`. A raised exception
    bubbles into the agent loop and can crash the turn; a returned

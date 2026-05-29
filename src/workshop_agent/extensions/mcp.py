@@ -37,7 +37,10 @@ from __future__ import annotations
 
 import atexit
 import logging
+import os
+import shutil
 import subprocess
+import tempfile
 from typing import Any
 
 from workshop_agent.config.schemas import MCPServerEntry
@@ -51,6 +54,8 @@ _STDIO_CHILD_PATTERNS = [
     "@modelcontextprotocol/server-filesystem",
 ]
 _CLEANUP_REGISTERED = False
+
+_NODE_HIDDEN_SHIM_DIR: str | None = None
 
 
 def _register_stdio_cleanup() -> None:
@@ -99,6 +104,73 @@ def _kill_orphaned_stdio_children() -> None:
             logger.debug("atexit: sent SIGTERM to orphaned MCP child pid=%d", pid)
         except (ProcessLookupError, PermissionError, ValueError):
             pass
+
+
+def _node_hidden_path() -> str | None:
+    """Build (once) a PATH that hides ``node`` while keeping everything else.
+
+    ``readabilipy`` (used by mcp-server-fetch) runs ``node`` when it is on PATH
+    and then executes a bundled ``ExtractArticle.js`` that needs npm deps
+    (jsdom, @mozilla/readability) absent from the uvx-managed environment.  We
+    want the extractor to skip the node path and fall back to pure-Python
+    BeautifulSoup, *without* breaking any other binary the uvx subprocess needs
+    (coreutils, the script's sibling ``python`` interpreter, etc.).
+
+    Curating an allowlist of utilities to symlink is fragile — the
+    mcp-server-fetch launcher script alone needs ``realpath``/``dirname``/
+    ``sh``/``python``, and other uvx scripts will need more.  Filtering ``node``
+    out of the inherited PATH is also fragile because ``node`` and ``uvx`` often
+    share a directory (Homebrew's ``/opt/homebrew/bin``).
+
+    Approach: keep the inherited PATH intact and prepend a private shim
+    directory holding a fake ``node`` that exits non-zero.  readabilipy's
+    ``have_node()`` calls ``subprocess.run(["node", "--version"], check=True)``
+    and treats ``CalledProcessError`` exactly like ``FileNotFoundError`` — both
+    return False, triggering the pure-Python fallback.
+
+    Returns:
+        ``"<shim_dir>:<inherited PATH>"`` — never None.
+    """
+    global _NODE_HIDDEN_SHIM_DIR
+    if _NODE_HIDDEN_SHIM_DIR and os.path.isdir(_NODE_HIDDEN_SHIM_DIR):
+        return _compose_path(_NODE_HIDDEN_SHIM_DIR)
+
+    shim_dir = tempfile.mkdtemp(prefix="mcp-fetch-shim-")
+    _write_fake_node(shim_dir)
+
+    _NODE_HIDDEN_SHIM_DIR = shim_dir
+    atexit.register(_remove_node_hidden_shim)
+    logger.info("Built node-hiding shim at %s (prepended to inherited PATH)", shim_dir)
+    return _compose_path(shim_dir)
+
+
+def _write_fake_node(shim_dir: str) -> None:
+    """Write an executable ``node`` shim that exits 1 to suppress readabilipy."""
+    node_shim = os.path.join(shim_dir, "node")
+    with open(node_shim, "w") as fh:
+        fh.write("#!/bin/sh\nexit 1\n")
+    os.chmod(node_shim, 0o755)
+
+
+def _compose_path(shim_dir: str) -> str:
+    """Prepend the shim dir to the inherited PATH so other tools stay reachable.
+
+    Args:
+        shim_dir: Absolute path to the directory containing the fake ``node``.
+
+    Returns:
+        ``"<shim_dir>:<inherited PATH>"``.
+    """
+    inherited = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
+    return f"{shim_dir}:{inherited}"
+
+
+def _remove_node_hidden_shim() -> None:
+    """Remove the node-hiding shim directory at process exit (best-effort)."""
+    global _NODE_HIDDEN_SHIM_DIR
+    if _NODE_HIDDEN_SHIM_DIR:
+        shutil.rmtree(_NODE_HIDDEN_SHIM_DIR, ignore_errors=True)
+        _NODE_HIDDEN_SHIM_DIR = None
 
 
 async def load_mcp_tools(
@@ -185,8 +257,9 @@ def _entry_to_config(entry: MCPServerEntry) -> dict[str, Any] | None:
             "command": entry.command,
             "args": list(entry.args),
         }
-        if entry.env:
-            cfg["env"] = dict(entry.env)
+        env = _build_stdio_env(entry)
+        if env:
+            cfg["env"] = env
         return cfg
 
     if not entry.url:
@@ -195,6 +268,28 @@ def _entry_to_config(entry: MCPServerEntry) -> dict[str, Any] | None:
     if entry.headers:
         cfg["headers"] = dict(entry.headers)
     return cfg
+
+
+def _build_stdio_env(entry: MCPServerEntry) -> dict[str, str]:
+    """Build the environment for a stdio MCP subprocess.
+
+    Starts from the entry's explicit ``env`` and, when ``hide_node`` is set,
+    overrides PATH with a shim directory that exposes uvx/python but not node
+    (see ``_node_hidden_path``).  The override is skipped if the shim cannot be
+    built so the subprocess still inherits a usable PATH and fails loudly.
+
+    Args:
+        entry: Parsed MCP server entry.
+
+    Returns:
+        Environment dict (possibly empty) for the subprocess.
+    """
+    env = dict(entry.env) if entry.env else {}
+    if getattr(entry, "hide_node", False):
+        shim = _node_hidden_path()
+        if shim:
+            env["PATH"] = shim
+    return env
 
 
 async def _fetch_tools(server_configs: dict[str, dict]) -> list[Any]:
@@ -225,18 +320,29 @@ async def _fetch_tools(server_configs: dict[str, dict]) -> list[Any]:
     return tools
 
 
-def _make_error_response(tool_name: str, exc: BaseException) -> str:
-    """Format a concise error string for a failed MCP tool call.
+def _make_error_response(tool: Any, tool_name: str, exc: BaseException) -> Any:
+    """Format a failed-tool result that honors the tool's ``response_format``.
+
+    StructuredTools created by langchain-mcp-adapters declare
+    ``response_format="content_and_artifact"``, so LangChain expects a two-tuple
+    ``(content, artifact)`` back from the callable.  Returning a bare string for
+    such a tool raises "a two-tuple ... is expected. Instead, generated response
+    is of type: <class 'str'>", which masks the real error.  For those tools we
+    return ``(message, None)``; for all others a plain string.
 
     Args:
+        tool: The StructuredTool whose invocation failed.
         tool_name: Name of the tool that failed.
         exc: The exception that was raised.
 
     Returns:
-        Human-readable error string safe to return as a ToolMessage.
+        Error string, or ``(error_string, None)`` for content_and_artifact tools.
     """
     short = str(exc) or type(exc).__name__
-    return f"{tool_name} failed: {short}"
+    message = f"{tool_name} failed: {short}"
+    if getattr(tool, "response_format", "content") == "content_and_artifact":
+        return message, None
+    return message
 
 
 def _wrap_tool_resilient(tool: Any) -> Any:
@@ -280,7 +386,7 @@ def _wrap_async_callable(tool: Any, tool_name: str) -> None:
             return await orig_coroutine(*args, **kwargs)
         except Exception as exc:
             logger.warning("MCP tool '%s' coroutine failed: %s", tool_name, exc)
-            return _make_error_response(tool_name, exc)
+            return _make_error_response(tool, tool_name, exc)
 
     tool.coroutine = _safe_coroutine
 
@@ -301,7 +407,7 @@ def _wrap_sync_callable(tool: Any, tool_name: str) -> None:
             return orig_func(*args, **kwargs)
         except Exception as exc:
             logger.warning("MCP tool '%s' func failed: %s", tool_name, exc)
-            return _make_error_response(tool_name, exc)
+            return _make_error_response(tool, tool_name, exc)
 
     tool.func = _safe_func
 

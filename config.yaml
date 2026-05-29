@@ -10,7 +10,11 @@ aws:
 
 observability:
   langfuse:
-    host: https://cloud.langfuse.com
+    # Region-specific host. US keys authenticate against us.cloud.langfuse.com,
+    # EU keys against cloud.eu.langfuse.com. The bare cloud.langfuse.com host
+    # returns 401 for region-scoped keys. Override per-environment via the
+    # LANGFUSE_HOST env var in .env when your keys live in a different region.
+    host: https://us.cloud.langfuse.com
 
 # The three models offered in the workshop. `id` is the Bedrock model id;
 # `fallback` is used automatically if the primary model errors.

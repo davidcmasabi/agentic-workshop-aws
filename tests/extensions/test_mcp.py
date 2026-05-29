@@ -15,6 +15,7 @@ Run standalone:
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -461,11 +462,103 @@ def test_wrap_tool_resilient_async_only_tool_skips_func() -> None:
     assert tool.coroutine is not None, "coroutine must be set"
 
 
-def test_make_error_response_format() -> None:
-    """_make_error_response returns '<tool> failed: <reason>' format."""
-    exc = ValueError("bad input")
-    result = mcp_mod._make_error_response("fetch", exc)
+def test_make_error_response_plain_content() -> None:
+    """_make_error_response returns a '<tool> failed: <reason>' string by default."""
+    tool = _make_sync_structured_tool("fetch", lambda **k: "x")
+    result = mcp_mod._make_error_response(tool, "fetch", ValueError("bad input"))
     assert result == "fetch failed: bad input"
+
+
+def test_make_error_response_content_and_artifact_returns_tuple() -> None:
+    """content_and_artifact tools must get a two-tuple, not a bare string.
+
+    Regression: langchain-mcp-adapters tools declare
+    response_format='content_and_artifact', so returning a str raises
+    'a two-tuple ... is expected. Instead, generated response is of type str'.
+    """
+    tool = _make_sync_structured_tool("fetch", lambda **k: "x")
+    tool.response_format = "content_and_artifact"
+    result = mcp_mod._make_error_response(tool, "fetch", ValueError("boom"))
+    assert isinstance(result, tuple) and len(result) == 2
+    message, artifact = result
+    assert message == "fetch failed: boom"
+    assert artifact is None
+
+
+def test_wrap_content_and_artifact_error_returns_tuple() -> None:
+    """A wrapped content_and_artifact tool returns a tuple when its call fails."""
+
+    async def _boom(**kwargs: Any) -> str:
+        raise RuntimeError("fetch-kaboom")
+
+    tool = _make_async_structured_tool("fetch", _boom)
+    tool.response_format = "content_and_artifact"
+    mcp_mod._wrap_tool_resilient(tool)
+
+    content, artifact = asyncio.run(tool.coroutine())
+    assert "fetch-kaboom" in content and artifact is None
+
+
+def test_build_stdio_env_hide_node_points_path_at_shim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """hide_node entries get PATH overridden with the shim dir (no node)."""
+    monkeypatch.setattr(mcp_mod, "_node_hidden_path", lambda: "/tmp/shim-xyz")
+    entry = _make_entry(transport="stdio", url="", command="uvx", args=["mcp-server-fetch"])
+    entry.hide_node = True
+    env = mcp_mod._build_stdio_env(entry)
+    assert env["PATH"] == "/tmp/shim-xyz"
+
+
+def test_build_stdio_env_without_hide_node_keeps_env() -> None:
+    """Non-hide_node entries pass their env through unchanged (no PATH injected)."""
+    entry = _make_entry(transport="stdio", url="", command="npx", args=["x"], env={"FOO": "bar"})
+    env = mcp_mod._build_stdio_env(entry)
+    assert env == {"FOO": "bar"}
+
+
+def test_node_hidden_path_prepends_shim_to_inherited_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The returned PATH starts with the shim dir, then the inherited PATH.
+
+    Keeping the inherited PATH means uvx-launched shebang scripts can still find
+    coreutils (realpath/dirname) and their sibling python interpreter.
+    """
+    mcp_mod._NODE_HIDDEN_SHIM_DIR = None
+    monkeypatch.setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
+    try:
+        result = mcp_mod._node_hidden_path()
+        assert result is not None
+        shim_dir, sep, inherited = result.partition(":")
+        assert sep == ":"
+        assert __import__("os").path.isdir(shim_dir)
+        assert inherited == "/usr/local/bin:/usr/bin:/bin"
+    finally:
+        mcp_mod._remove_node_hidden_shim()
+
+
+def test_node_hidden_path_fake_node_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shim ``node`` exits with code 1 so readabilipy.have_node() returns False."""
+    mcp_mod._NODE_HIDDEN_SHIM_DIR = None
+    try:
+        result = mcp_mod._node_hidden_path()
+        assert result is not None
+        shim_dir = result.split(":", 1)[0]
+        node_path = __import__("os").path.join(shim_dir, "node")
+        completed = subprocess.run([node_path, "--version"], capture_output=True)
+        assert completed.returncode != 0, "fake node must exit non-zero so readabilipy falls back"
+    finally:
+        mcp_mod._remove_node_hidden_shim()
+
+
+def test_node_hidden_path_inherits_when_path_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without PATH in env, a sane default fallback is used (no empty PATH)."""
+    mcp_mod._NODE_HIDDEN_SHIM_DIR = None
+    monkeypatch.delenv("PATH", raising=False)
+    try:
+        result = mcp_mod._node_hidden_path()
+        assert result is not None
+        _, _, inherited = result.partition(":")
+        assert "/usr/bin" in inherited or "/bin" in inherited
+    finally:
+        mcp_mod._remove_node_hidden_shim()
 
 
 def test_fetch_tools_wraps_all_tools(monkeypatch: pytest.MonkeyPatch) -> None:

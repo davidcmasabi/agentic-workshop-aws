@@ -143,7 +143,16 @@ automatically. See [`tools/example_tool.py`](tools/example_tool.py).
   - `deepwiki` — ask questions about any public GitHub repo.
   - `aws-knowledge` — official AWS documentation.
 - **`stdio`** — launches a local subprocess; great for npm/pypi MCP servers
-  (e.g. `filesystem-stdio-example`).
+  (e.g. `filesystem-stdio-example`, `fetch`, `memory`).
+
+> ⚠️ **`memory` MCP is ephemeral, not durable.** The bundled
+> `@modelcontextprotocol/server-memory` writes its knowledge graph to a JSON
+> file inside the container/process working directory. It survives across turns
+> *within the same warm container*, but the AgentCore runtime filesystem is
+> wiped on redeploy, container recycle, or scale-out — so anything stored there
+> is gone. Use it as a workshop demo of MCP tool state, not as a substitute for
+> persistent memory. **Durable** conversation memory (sessions, history) is
+> handled separately by AgentCore Memory via the checkpointer.
 
 **Skills** — create `skills/<your-skill>/SKILL.md` with a `name` + `description`
 frontmatter and instructions in the body. See
@@ -345,6 +354,7 @@ The harness public API is documented in
 | `AccessDeniedException` from Bedrock | Enable model access in the Bedrock console (see Prerequisites). |
 | Agent can't be reached / wrong user | Check `active_user` in `config.yaml` matches a file in `configs/users/`. |
 | Terraform `user_name` rejected | Use lowercase letters, digits, hyphens only — max 20 chars. |
+| Bare `terraform apply -var user_name=...` destroyed my running runtime | Expected. The runtime resource is gated by `count = local.create_agentcore_runtime ? 1 : 0`, and `local.create_agentcore_runtime` is only true when **both** `image_tag` and `create_runtime` are passed — which `scripts/deploy.sh` does, but a bare `terraform apply` does not. **Always change infra via `scripts/deploy.sh`**, or pass the same flags yourself: `terraform apply -var image_tag=<sha> -var create_runtime=true -var user_name=...`. To recover from an accidental destroy, just re-run `scripts/deploy.sh` — ECR / IAM / Memory / Guardrail were untouched, so the new runtime reattaches to the existing memory store. |
 
 ## Tear down
 

@@ -290,6 +290,10 @@ class MCPServerEntry(BaseModel):
     Supports both streamable-HTTP and stdio transports. For stdio, set
     transport="stdio" and provide `command`, `args`, and optional `env`.
     For streamable-HTTP (default) set `url` and optional `headers`.
+
+    hide_node (stdio only): launch the subprocess with a PATH that hides
+    `node`, forcing readabilipy's pure-Python extraction. Used by the `fetch`
+    server; harmless for other servers.
     """
 
     transport: str = Field(default="streamable_http")
@@ -301,6 +305,7 @@ class MCPServerEntry(BaseModel):
     command: str = Field(default="")
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
+    hide_node: bool = Field(default=False)
 
 
 # ---------------------------------------------------------------------------

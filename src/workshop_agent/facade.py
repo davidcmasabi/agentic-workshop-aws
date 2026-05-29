@@ -255,8 +255,18 @@ class WorkshopAgent:
         finally:
             thread.join(timeout=30)
 
-        if not final_answer_sent and token_parts:
-            yield {"type": "final_answer", "content": "".join(token_parts)}
+        if not final_answer_sent:
+            if token_parts:
+                yield {"type": "final_answer", "content": "".join(token_parts)}
+            else:
+                # No tokens streamed AND no HITL: typically the guardrail
+                # short-circuit (jump_to="end" injects a fallback AIMessage that
+                # never goes through the model so no token events fire). Recover
+                # the message from state so the UI shows the actual refusal
+                # instead of a generic "no response" fallback. Mirrors astream().
+                recovered = _recover_final_text_from_state(self._agent, config)
+                if recovered:
+                    yield {"type": "final_answer", "content": recovered}
 
     async def astream(
         self,

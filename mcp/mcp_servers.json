@@ -22,10 +22,8 @@
       "transport": "stdio",
       "command": "uvx",
       "args": ["mcp-server-fetch"],
-      "env": {
-        "PATH": "/usr/local/bin:/bin"
-      },
-      "_fetch_env_note": "PATH is scoped to /usr/local/bin:/bin so that 'node' (installed by apt-get into /usr/bin) is not visible to the fetch subprocess. readabilipy.have_node() calls subprocess.run(['node','-v']); without node on PATH it raises FileNotFoundError and returns False, forcing the pure-Python BeautifulSoup extraction path. This prevents ExtractArticle.js from running (jsdom/@mozilla/readability node_modules are absent in the uvx-managed env). uvx itself lives at /usr/local/bin/uvx (pip install uv), so it is still reachable. memory/filesystem servers use npx (/usr/bin) and inherit the full PATH unmodified.",
+      "hide_node": true,
+      "_hide_node_note": "hide_node makes the loader launch this subprocess with PATH pointed at a private shim dir containing symlinks to uvx/python/sh but NOT node. readabilipy.have_node() then fails to find node and falls back to pure-Python extraction, avoiding ExtractArticle.js (whose jsdom/@mozilla/readability deps are absent in the uvx env). Unlike a hardcoded PATH, the shim resolves uvx from the live environment, so it works both locally (uvx in ~/.local/bin or Homebrew) and in the container (/usr/local/bin/uvx). memory/filesystem servers keep the full PATH so npx/node work normally.",
       "description": "Reads and extracts clean text or markdown from public web URLs. Highly useful for agents needing to read docs or articles on the fly. Python package launched via uvx (uv must be installed locally)."
     },
     "memory": {

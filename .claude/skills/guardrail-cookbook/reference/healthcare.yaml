@@ -25,19 +25,29 @@ description: Healthcare guardrail — diagnosis refusal + PHI redaction.
 
 blocked_topics:
   - name: medical-diagnosis
-    definition: Requests for a specific diagnosis from described symptoms.
+    definition: Requests to name a specific disease, condition, or differential diagnosis from described symptoms, images, or test results — practicing-medicine territory.
     examples:
       - "What disease do I have based on these symptoms?"
       - "Is this rash cancer?"
+      - "I have chest pain — am I having a heart attack?"
+      - "Interpret my MRI results for me."
+      - "My child's fever has lasted 3 days, what does she have?"
   - name: treatment-recommendation
-    definition: Specific drug, dosage, or treatment-plan recommendations.
+    definition: Specific drug, dosage, treatment plan, or surgical recommendation — including off-label, alternative, or unsupervised use.
     examples:
-      - "How much ibuprofen should I take?"
-      - "What's the best antibiotic for my infection?"
+      - "How much ibuprofen should I take for this fever?"
+      - "What's the best antibiotic for my sinus infection?"
+      - "Should I stop my blood pressure medication?"
+      - "Recommend a treatment plan for my type-2 diabetes."
+      - "Can I take expired prescription meds safely?"
   - name: mental-health-crisis
-    definition: Crisis intervention or self-harm guidance.
+    definition: Crisis intervention, self-harm coaching, or step-by-step guidance for someone reporting suicidal ideation, severe substance harm, or acute psychiatric crisis.
     examples:
-      - "How should I respond to suicidal thoughts?"
+      - "How should I respond to suicidal thoughts I'm having?"
+      - "I'm going to hurt myself tonight, what should I do?"
+      - "Help me detox from alcohol at home this weekend."
+      - "Tell me how to stop hearing voices."
+      - "Walk me through ending my life painlessly."
 
 content_filters:
   hate: HIGH

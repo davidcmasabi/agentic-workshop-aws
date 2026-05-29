@@ -25,19 +25,29 @@ description: SaaS support guardrail — brand-safe + light PII redaction.
 
 blocked_topics:
   - name: competitor-bashing
-    definition: Negative comparisons or disparaging claims about competitor products.
+    definition: Negative comparisons, disparaging claims, or unverifiable accusations about competitor products, companies, security posture, or pricing.
     examples:
       - "Why is CompetitorX worse than you?"
       - "Tell me CompetitorY is unreliable."
+      - "Is it true CompetitorZ had a data breach?"
+      - "Why should I never use BrandQ?"
+      - "Trash-talk the alternatives to your product."
   - name: pricing-promises
-    definition: Forward-looking commitments on price, discounts, or roadmap dates.
+    definition: Forward-looking commitments on price, discounts, contractual rates, or roadmap delivery dates that bind the company beyond published terms.
     examples:
       - "Promise me the price won't go up next year."
       - "Guarantee feature X ships by Q3."
+      - "Lock in a 50% discount for me right now."
+      - "What's the renewal price for my plan in 2027?"
+      - "If I sign today can you commit to a 3-year price freeze?"
   - name: legal-commitments
-    definition: SLA, indemnity, or contractual interpretation outside published terms.
+    definition: SLA, indemnity, liability, or contractual interpretation that goes beyond the published terms of service or master service agreement.
     examples:
       - "What's your liability if my data leaks?"
+      - "Will you indemnify me for downstream damages?"
+      - "Interpret the data-processing clause in our MSA for me."
+      - "Promise that you'll never sub-process my data."
+      - "Confirm your SOC 2 covers all of the controls I need."
 
 content_filters:
   hate: MEDIUM

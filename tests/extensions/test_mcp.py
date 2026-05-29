@@ -15,10 +15,10 @@ Run standalone:
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
-
 import sys
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -263,6 +263,7 @@ def test_load_mcp_tools_sync_with_running_loop() -> None:
 
 def test_load_mcp_tools_sync_returns_empty_on_error() -> None:
     """load_mcp_tools_sync catches exceptions and returns empty list."""
+
     async def _bad(*_a: object, **_kw: object) -> list:
         raise RuntimeError("connection refused")
 
@@ -288,3 +289,247 @@ def test_run_in_daemon_thread_returns_tools() -> None:
         result = mcp_mod._run_in_daemon_thread(["srv"], {"srv": _make_entry()})
 
     assert result == fake_tools
+
+
+# ---------------------------------------------------------------------------
+# _wrap_tool_resilient / _make_error_response
+#
+# All tests below use REAL StructuredTool instances (Pydantic v2 models) to
+# guard against the regression: "StructuredTool object has no field 'ainvoke'"
+# which occurs when code tries to assign to bound methods rather than the
+# declared `func`/`coroutine` Pydantic fields.
+# ---------------------------------------------------------------------------
+
+
+def _make_async_structured_tool(name: str, coroutine_fn: Any) -> Any:
+    """Build a StructuredTool with an async coroutine and no sync func.
+
+    This mirrors what langchain-mcp-adapters returns in practice — async-only
+    tools where ``func`` is None and ``coroutine`` is set.
+
+    Args:
+        name: Tool name.
+        coroutine_fn: The async callable to use as the coroutine.
+
+    Returns:
+        A real StructuredTool instance.
+    """
+    from langchain_core.tools import StructuredTool
+
+    return StructuredTool.from_function(
+        coroutine=coroutine_fn,
+        func=None,
+        name=name,
+        description=f"{name} tool",
+    )
+
+
+def _make_sync_structured_tool(name: str, func_fn: Any) -> Any:
+    """Build a StructuredTool with a sync func and no async coroutine.
+
+    Args:
+        name: Tool name.
+        func_fn: The sync callable to use as the func.
+
+    Returns:
+        A real StructuredTool instance.
+    """
+    from langchain_core.tools import StructuredTool
+
+    return StructuredTool.from_function(
+        func=func_fn,
+        name=name,
+        description=f"{name} tool",
+    )
+
+
+def test_wrap_tool_resilient_does_not_raise_on_structured_tool() -> None:
+    """_wrap_tool_resilient must NOT raise ValueError on a real StructuredTool.
+
+    This is the primary regression guard: the old code did ``tool.ainvoke = ...``
+    which raises ``ValueError: "StructuredTool" object has no field 'ainvoke'``
+    because StructuredTool is a Pydantic v2 model and ainvoke is a method.
+    """
+
+    async def _coro(**kwargs: Any) -> str:
+        return "result"
+
+    tool = _make_async_structured_tool("memory", _coro)
+    try:
+        wrapped = mcp_mod._wrap_tool_resilient(tool)
+    except Exception as exc:
+        pytest.fail(f"_wrap_tool_resilient raised on StructuredTool: {exc}")
+
+    assert wrapped is tool, "Must return the same tool object"
+
+
+def test_wrap_tool_resilient_coroutine_error_returns_string() -> None:
+    """Wrapped async StructuredTool returns error string instead of raising.
+
+    Validates the core resilience contract: a tool whose underlying coroutine
+    raises must return ``"<name> failed: <reason>"`` via ainvoke, not propagate.
+    """
+
+    async def _failing_coro(**kwargs: Any) -> str:
+        raise RuntimeError("subprocess crashed")
+
+    tool = _make_async_structured_tool("fetch", _failing_coro)
+    mcp_mod._wrap_tool_resilient(tool)
+
+    result = asyncio.run(tool.ainvoke({}))
+
+    assert isinstance(result, str), "Expected error string, not an exception"
+    assert "fetch" in result
+    assert "subprocess crashed" in result
+
+
+def test_wrap_tool_resilient_coroutine_success_passes_through() -> None:
+    """Wrapped async StructuredTool returns the normal result unchanged on success."""
+
+    async def _ok_coro(**kwargs: Any) -> str:
+        return "real content"
+
+    tool = _make_async_structured_tool("fetch", _ok_coro)
+    mcp_mod._wrap_tool_resilient(tool)
+
+    result = asyncio.run(tool.ainvoke({}))
+
+    assert result == "real content"
+
+
+def test_wrap_tool_resilient_func_error_returns_string() -> None:
+    """Wrapped sync StructuredTool returns error string instead of raising.
+
+    Validates that the sync ``func`` path also catches exceptions and returns
+    an error string via invoke, not a raised exception.
+    """
+
+    def _failing_func(**kwargs: Any) -> str:
+        raise ConnectionError("transport broken")
+
+    tool = _make_sync_structured_tool("searcher", _failing_func)
+    mcp_mod._wrap_tool_resilient(tool)
+
+    result = tool.invoke({})
+
+    assert isinstance(result, str), "Expected error string, not an exception"
+    assert "searcher" in result
+    assert "transport broken" in result
+
+
+def test_wrap_tool_resilient_func_success_passes_through() -> None:
+    """Wrapped sync StructuredTool returns the normal result unchanged on success."""
+
+    def _ok_func(**kwargs: Any) -> str:
+        return "sync result"
+
+    tool = _make_sync_structured_tool("searcher", _ok_func)
+    mcp_mod._wrap_tool_resilient(tool)
+
+    result = tool.invoke({})
+
+    assert result == "sync result"
+
+
+def test_wrap_tool_resilient_preserves_name_and_schema() -> None:
+    """Wrapping must not change tool.name or tool.args_schema on StructuredTool."""
+
+    async def _coro(**kwargs: Any) -> str:
+        return "x"
+
+    tool = _make_async_structured_tool("my_tool", _coro)
+    original_schema = tool.args_schema
+
+    mcp_mod._wrap_tool_resilient(tool)
+
+    assert tool.name == "my_tool"
+    assert tool.args_schema is original_schema
+
+
+def test_wrap_tool_resilient_async_only_tool_skips_func() -> None:
+    """Wrapping an async-only tool (func=None) does not raise on func wrapping."""
+
+    async def _coro(**kwargs: Any) -> str:
+        return "ok"
+
+    tool = _make_async_structured_tool("async_only", _coro)
+    assert tool.func is None
+
+    mcp_mod._wrap_tool_resilient(tool)
+
+    assert tool.func is None, "func should remain None for async-only tools"
+    assert tool.coroutine is not None, "coroutine must be set"
+
+
+def test_make_error_response_format() -> None:
+    """_make_error_response returns '<tool> failed: <reason>' format."""
+    exc = ValueError("bad input")
+    result = mcp_mod._make_error_response("fetch", exc)
+    assert result == "fetch failed: bad input"
+
+
+def test_fetch_tools_wraps_all_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_fetch_tools wraps every returned StructuredTool with _wrap_tool_resilient."""
+
+    async def _coro(**kwargs: Any) -> str:
+        return "a"
+
+    from langchain_core.tools import StructuredTool
+
+    tool_a = StructuredTool.from_function(
+        coroutine=_coro,
+        func=None,
+        name="tool_a",
+        description="tool_a tool",
+    )
+
+    wrapped_names: list[str] = []
+    original_wrap = mcp_mod._wrap_tool_resilient
+
+    def _spy_wrap(t: Any) -> Any:
+        wrapped_names.append(getattr(t, "name", "?"))
+        return original_wrap(t)
+
+    monkeypatch.setattr(mcp_mod, "_wrap_tool_resilient", _spy_wrap)
+
+    async def _run() -> list:
+        from unittest.mock import patch
+
+        mock_client = MagicMock()
+        mock_client.get_tools = AsyncMock(return_value=[tool_a])
+
+        with patch(
+            "langchain_mcp_adapters.client.MultiServerMCPClient",
+            return_value=mock_client,
+        ):
+            return await mcp_mod._fetch_tools({"srv": {"transport": "streamable_http", "url": "x"}})
+
+    tools = asyncio.run(_run())
+    assert "tool_a" in wrapped_names
+    assert len(tools) == 1
+
+
+def test_wrap_tool_resilient_no_field_ainvoke_regression() -> None:
+    """Assigning to ainvoke on StructuredTool raises ValueError — the fixed code avoids this.
+
+    This test documents the exact error the regression introduced and proves
+    our fix does NOT trigger it.
+    """
+    from langchain_core.tools import StructuredTool
+
+    async def _coro(**kwargs: Any) -> str:
+        return "ok"
+
+    tool = StructuredTool.from_function(
+        coroutine=_coro,
+        func=None,
+        name="memory",
+        description="memory tool",
+    )
+
+    with pytest.raises(ValueError, match='no field "ainvoke"'):
+        tool.ainvoke = lambda *a, **kw: None  # type: ignore[method-assign]
+
+    mcp_mod._wrap_tool_resilient(tool)
+    result = asyncio.run(tool.ainvoke({}))
+    assert result == "ok"

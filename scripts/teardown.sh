@@ -115,10 +115,15 @@ if [[ -n "${RUNTIME_ID}" ]]; then
     --name "${RUNTIME_ID}-dest" \
     --region "${AWS_REGION}" 2>/dev/null || true
 
+  # Neither the vended APPLICATION_LOGS group nor the runtime's auto-created
+  # DEFAULT group is Terraform-owned, so `destroy` leaves both behind.
   VENDED_LOG_GROUP="/aws/vendedlogs/bedrock-agentcore/runtime/APPLICATION_LOGS/${RUNTIME_ID}"
-  aws logs delete-log-group \
-    --log-group-name "${VENDED_LOG_GROUP}" \
-    --region "${AWS_REGION}" 2>/dev/null || true
+  RUNTIME_LOG_GROUP="/aws/bedrock-agentcore/runtimes/${RUNTIME_ID}-DEFAULT"
+  for log_group in "${VENDED_LOG_GROUP}" "${RUNTIME_LOG_GROUP}"; do
+    aws logs delete-log-group \
+      --log-group-name "${log_group}" \
+      --region "${AWS_REGION}" 2>/dev/null || true
+  done
 
   echo "  Log delivery resources removed."
 else

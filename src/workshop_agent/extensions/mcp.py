@@ -22,6 +22,15 @@ opens a new session, calls the tool, then closes — same clean lifecycle.
 The registered ``atexit`` handler in ``_register_stdio_cleanup`` is a safety
 net that force-kills any npx/uvx/node children that somehow survived, ensuring
 the Python process can always exit cleanly.
+
+Tool resilience
+---------------
+Each tool returned by ``_fetch_tools`` is wrapped by ``_wrap_tool_resilient``
+so that any exception raised during invocation (transport crash, subprocess
+exit, JSON-RPC parse failure, timeout) is caught and returned as a plain error
+string rather than propagated.  This keeps the agent turn alive: the LLM
+receives a ToolMessage with an error description and can respond gracefully
+instead of producing an empty response.
 """
 
 from __future__ import annotations
@@ -191,26 +200,110 @@ def _entry_to_config(entry: MCPServerEntry) -> dict[str, Any] | None:
 async def _fetch_tools(server_configs: dict[str, dict]) -> list[Any]:
     """Connect to MCP servers and retrieve their tool lists.
 
+    Each successfully loaded tool is wrapped for resilience so that invocation
+    errors are returned as error strings rather than raised.
+
     Args:
         server_configs: MultiServerMCPClient-compatible config dict.
 
     Returns:
-        Combined list of tools from all servers.
+        Combined list of resilience-wrapped tools from all servers.
     """
     from langchain_mcp_adapters.client import MultiServerMCPClient
 
-    # Per-server isolation: one bad server (bad URL, npm 404) must not hide all the others.
     tools: list[Any] = []
     for name, cfg in server_configs.items():
         try:
             client = MultiServerMCPClient({name: cfg})
             server_tools = await client.get_tools()
-            tools.extend(server_tools)
+            wrapped = [_wrap_tool_resilient(t) for t in server_tools]
+            tools.extend(wrapped)
             logger.info("Loaded %d tool(s) from MCP server '%s'", len(server_tools), name)
         except Exception as exc:
             logger.warning("MCP server '%s' failed to load: %s", name, exc)
     logger.info("Loaded %d MCP tool(s) total from %d server(s)", len(tools), len(server_configs))
     return tools
+
+
+def _make_error_response(tool_name: str, exc: BaseException) -> str:
+    """Format a concise error string for a failed MCP tool call.
+
+    Args:
+        tool_name: Name of the tool that failed.
+        exc: The exception that was raised.
+
+    Returns:
+        Human-readable error string safe to return as a ToolMessage.
+    """
+    short = str(exc) or type(exc).__name__
+    return f"{tool_name} failed: {short}"
+
+
+def _wrap_tool_resilient(tool: Any) -> Any:
+    """Wrap a LangChain MCP tool so invocation errors become error strings.
+
+    Replaces the ``func`` (sync) and ``coroutine`` (async) fields on the
+    ``StructuredTool`` Pydantic model in-place.  These are declared Pydantic
+    fields and are safely assignable, unlike ``invoke``/``ainvoke`` which are
+    bound methods — assigning to those raises ``ValueError: object has no
+    field 'ainvoke'`` on Pydantic v2 models.
+
+    Transport crashes, subprocess exits, JSON-RPC parse failures, and timeouts
+    are caught and returned as ``"<tool> failed: <reason>"`` strings so the
+    agent always receives a ToolMessage and can respond in the same turn.
+
+    Args:
+        tool: A LangChain StructuredTool from langchain-mcp-adapters.
+
+    Returns:
+        The same tool object with wrapped func/coroutine callables.
+    """
+    tool_name = getattr(tool, "name", repr(tool))
+    _wrap_async_callable(tool, tool_name)
+    _wrap_sync_callable(tool, tool_name)
+    return tool
+
+
+def _wrap_async_callable(tool: Any, tool_name: str) -> None:
+    """Replace tool.coroutine with an error-catching async wrapper.
+
+    Args:
+        tool: A LangChain StructuredTool instance.
+        tool_name: Tool name for error messages.
+    """
+    orig_coroutine = getattr(tool, "coroutine", None)
+    if orig_coroutine is None:
+        return
+
+    async def _safe_coroutine(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await orig_coroutine(*args, **kwargs)
+        except Exception as exc:
+            logger.warning("MCP tool '%s' coroutine failed: %s", tool_name, exc)
+            return _make_error_response(tool_name, exc)
+
+    tool.coroutine = _safe_coroutine
+
+
+def _wrap_sync_callable(tool: Any, tool_name: str) -> None:
+    """Replace tool.func with an error-catching sync wrapper.
+
+    Args:
+        tool: A LangChain StructuredTool instance.
+        tool_name: Tool name for error messages.
+    """
+    orig_func = getattr(tool, "func", None)
+    if orig_func is None:
+        return
+
+    def _safe_func(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return orig_func(*args, **kwargs)
+        except Exception as exc:
+            logger.warning("MCP tool '%s' func failed: %s", tool_name, exc)
+            return _make_error_response(tool_name, exc)
+
+    tool.func = _safe_func
 
 
 def load_mcp_tools_sync(

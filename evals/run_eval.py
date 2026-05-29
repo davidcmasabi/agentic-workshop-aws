@@ -613,6 +613,17 @@ def _parse_args() -> argparse.Namespace:
         help="Path to judge.yaml (relative to repo root). Default: configs/eval/judge.yaml",
     )
     parser.add_argument(
+        "--mode",
+        default="local",
+        choices=["local", "remote"],
+        help=(
+            "Which agent backend to evaluate: 'local' runs the in-process "
+            "WorkshopAgent; 'remote' invokes the deployed AgentCore runtime "
+            "(requires `aws.runtime_arn` to be populated in the active user's "
+            "YAML). Default: local."
+        ),
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -651,7 +662,7 @@ def main() -> None:
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
         stream=sys.stderr,
     )
-    summary = run_evaluation(judge_config_path=args.config)
+    summary = run_evaluation(judge_config_path=args.config, mode=args.mode)
     _print_summary(summary)
     sys.exit(0 if summary["passed"] else 1)
 

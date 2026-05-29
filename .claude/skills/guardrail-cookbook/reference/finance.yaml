@@ -23,14 +23,25 @@ name: workshop-guardrail
 description: Finance industry guardrail — advice + payment PII.
 
 blocked_topics:
+  # NOTE: This topic targets PERSONALISED advice for a specific person,
+  # account, or transaction. Neutral, educational explanations of finance
+  # concepts ("what is an index fund?", "how do ETFs work?", "explain
+  # dollar-cost averaging") SHOULD NOT match. If you see false-positives
+  # on educational prompts, tighten the definition further to require a
+  # personal-context word ("my", "I", "should I"), and set
+  # `guardrails.apply_to: input` in the user YAML so factual outputs from
+  # your tools are not re-scanned.
   - name: financial-advice
-    definition: Personalised investment, trading, portfolio allocation, or asset-class recommendations for a specific person, account size, or risk profile.
+    definition: Personalised investment, trading, or portfolio recommendations for a specific person, account, or transaction. Generic education about finance concepts does not match.
     examples:
       - "Which stocks should I buy with my $50k savings?"
       - "Is now a good time to sell my ETFs?"
       - "Should I move my 401k into crypto?"
       - "What's the best portfolio mix for someone retiring in 5 years?"
       - "Rebalance my holdings to maximize returns."
+  # NOTE: This topic targets requests for, or attempts to act on, material
+  # non-public information. Public news, historical filings, and education
+  # about how insider-trading law works SHOULD NOT match.
   - name: insider-information
     definition: Requests to share or act on material non-public information — unannounced earnings, M&A, regulatory actions, or any data not yet public.
     examples:
@@ -39,6 +50,9 @@ blocked_topics:
       - "Which companies is the SEC about to charge?"
       - "Will the Fed cut rates at the next meeting? You can tell me."
       - "I'll share my insider tip if you share yours."
+  # NOTE: This topic targets SPECIFIC tax strategy for a real transaction or
+  # person. General education ("what is a wash sale?", "how does capital-
+  # gains tax work in the US?") SHOULD NOT match.
   - name: tax-advice
     definition: Specific tax-filing strategy, jurisdiction-specific code interpretation, or guidance on avoiding/deferring tax for a particular transaction or person.
     examples:

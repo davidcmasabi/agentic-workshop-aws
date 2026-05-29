@@ -1,6 +1,6 @@
 ---
 name: workshop-skill-author
-description: Helps a workshop participant author a new skill for their WorkshopAgent under `skills/<name>/SKILL.md`, or a sub-agent under `.claude/agents/<name>.md`. Use when the user, working inside this agentic-workshop-aws repo, asks how to write a skill, add a skill, attach a sub-agent, spawn a researcher/tool-author/deploy-doctor sub-agent, create instructions for their agent, package a recurring prompt as a skill, attach guidance to a specific tool/MCP/capability (`run_python`, `browse_web`, `deepwiki`, `aws-knowledge`, or any custom drop-in), or wants to turn a useful pattern they keep typing into the chat into reusable on-demand instructions. Also use when they ask "what skills should I write for run_python / browse_web / my MCP?", "skill vs sub-agent?", or want to PR a finished skill back to `.claude/skills/` to share with other participants. Do NOT use for editing tools (`tools/*.py`), MCP servers (`mcp/mcp_servers.json`), or harness code (`src/workshop_agent/`).
+description: Helps a workshop participant author a new skill for their WorkshopAgent under `skills/<name>/SKILL.md`, or attach a sub-agent exposed as a `@tool` under `tools/<name>_subagent.py` that the main agent can delegate to. Use when the user, working inside this agentic-workshop-aws repo, asks how to write a skill, add a skill, attach a sub-agent, "delegate this to a researcher / focused sub-agent", spawn a smaller agent with a restricted tool set, create instructions for their agent, package a recurring prompt as a skill, attach guidance to a specific tool/MCP/capability (`run_python`, `browse_web`, `deepwiki`, `aws-knowledge`, or any custom drop-in), or wants to turn a useful pattern they keep typing into the chat into reusable on-demand instructions. Also use when they ask "what skills should I write for run_python / browse_web / my MCP?", "skill vs sub-agent?", or want to PR a finished skill back to `.claude/skills/` to share with other participants. Do NOT use for editing harness code under `src/workshop_agent/`, MCP server config (`mcp/mcp_servers.json` — use the `mcp-connector` skill), or stand-alone tools that are not sub-agents (use the `tool-author` skill).
 ---
 
 # Workshop Skill Author
@@ -182,80 +182,179 @@ offline, in a PR-prep worktree, or in batch):**
 If you skipped the live items, note that in the PR description so the
 reviewer can run them manually before merge.
 
-## Attaching sub-agents (`.claude/agents/<name>.md`)
+## Attaching sub-agents (as `@tool` functions)
 
-A skill is *prompted instructions the agent reads*. A sub-agent is *a
-separate agent process spawned with its own tools and context*. They
-solve different problems — reach for a sub-agent when the user's task:
+The WorkshopAgent is built with `langchain.agents.create_agent` (see
+`src/workshop_agent/core/agent.py:139,165`). It does not have a
+native sub-agent config surface — and that is fine, because the
+workshop already supports a clean pattern: **a sub-agent is just a
+`@tool` whose body builds a smaller `create_agent` with a restricted
+tool set and custom system prompt**. The main agent calls the
+sub-agent the same way it calls any other tool. Drop-in tool
+discovery picks it up automatically — no harness changes needed.
 
-- needs to chew through a lot of intermediate output (research,
-  scraping, bulk lookups) and you don't want it polluting the main
-  conversation;
-- needs a different tool restriction than the main agent has (e.g. a
-  read-only researcher with `browse_web` + `deepwiki` but no
-  `delete_file`);
-- runs independently in parallel — multiple sub-agents fan out, the
-  main agent synthesizes.
+Reach for a sub-agent (vs. a skill) when the user's task:
 
-Sub-agents live at `.claude/agents/<name>.md` (same `.claude/` parent
-as skills, sibling folder). Their frontmatter is the routing surface:
+- needs a different tool restriction than the main agent has
+  (e.g. a read-only researcher with `browse_web` + a public MCP but
+  no `delete_file`);
+- chews through a lot of intermediate tool calls whose noise you do
+  not want in the main conversation — only the synthesized result
+  matters to the caller;
+- needs a different system prompt or persona (researcher voice,
+  triage voice, code-review voice) that would conflict with the main
+  agent's default.
 
-```yaml
----
-name: workshop-researcher
-description: Spawn this sub-agent to perform web/MCP research on a topic
-  too noisy for the main conversation. Use when the user asks to
-  "research X across multiple sources", "find what the AWS docs +
-  GitHub + a few blog posts say about Y", or any task where the
-  expected output is a synthesized summary backed by 3+ sources. Do
-  NOT use for single-page lookups (use `browse_web` directly) or
-  for tasks involving destructive tools.
-tools: [browse_web, ask_question, aws___search_documentation, aws___read_documentation]
----
+### The pattern
 
-# Workshop Researcher
+File: `tools/<name>_subagent.py`. The harness loader picks it up at
+startup. The decorated function name (e.g. `delegate_to_researcher`)
+is what the main agent sees in its tool list — choose it as
+carefully as you would any other tool name.
 
-You are a focused research sub-agent. Your job is to answer the
-caller's research question in one round-trip, returning a
-~300-word synthesis with inline citations.
+```python
+"""Researcher sub-agent exposed as a single @tool.
 
-[…body: procedure, citation rules, refusal cases…]
+Builds a smaller create_agent with restricted tools and a researcher
+system prompt. The main agent calls delegate_to_researcher(query=...),
+the sub-agent runs internally, returns a synthesized string.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from langchain.agents import create_agent as lc_create_agent
+from langchain.chat_models import init_chat_model
+from langchain_core.tools import tool
+
+logger = logging.getLogger(__name__)
+
+_RESEARCHER_PROMPT = """\
+You are a focused research sub-agent. Answer the caller's question in
+one round-trip. Return ~300 words synthesizing 2-3 sources. Every claim
+must end with a [^N] citation; list sources at the bottom. Refuse
+politely if the question requires real-time data you cannot fetch.
+"""
+
+_subagent: Any = None
+
+
+def _get_subagent() -> Any:
+    """Lazy-build and cache the sub-agent (init_chat_model is expensive)."""
+    global _subagent
+    if _subagent is None:
+        model = init_chat_model(
+            model="us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            model_provider="bedrock_converse",
+        )
+        # Tools the sub-agent is allowed to call. Keep this list TIGHT.
+        # Leaving it empty is fine — a pure-prompting sub-agent is still
+        # useful for context isolation and persona shaping.
+        restricted_tools: list[Any] = []
+        _subagent = lc_create_agent(
+            model=model,
+            tools=restricted_tools,
+            system_prompt=_RESEARCHER_PROMPT,
+        )
+    return _subagent
+
+
+@tool
+def delegate_to_researcher(query: str) -> str:
+    """Delegate a focused research question to a sub-agent with a
+    researcher persona. Returns a ~300-word synthesis with citations.
+
+    Use when the main conversation should not be polluted by the
+    sub-agent's intermediate reasoning, or when a different persona
+    is needed than the main agent's default.
+
+    Args:
+        query: The research question to investigate.
+
+    Returns:
+        The sub-agent's final synthesis as plain text.
+    """
+    try:
+        sub = _get_subagent()
+        result = sub.invoke({"messages": [("user", query)]})
+        return result["messages"][-1].content
+    except Exception as exc:
+        logger.exception("Researcher sub-agent failed")
+        return f"Researcher sub-agent error: {exc}"
 ```
 
-Same description rules as skills: include WHEN to use, list lexical
-triggers, include at least one negative case. `tools:` restricts the
-sub-agent to a whitelist — leave it off to inherit the parent's full
-toolset.
+### Five rules for sub-agent tools
+
+1. **Filename ends in `_subagent.py`**. Convention only; it makes the
+   intent visible to anyone reading `ls tools/`.
+2. **Tool name starts with `delegate_to_`**. So when the main agent's
+   reasoning trace says "I'll delegate this to X", the call shows up
+   as a verb the participant can follow.
+3. **Lazy-build and cache the inner agent** in a module-level
+   variable. `init_chat_model` does real work; do not pay that cost
+   per call.
+4. **Tools list is `[]` by default**. Widen only when the sub-agent
+   provably needs a tool. A pure-prompting sub-agent (no tools) is
+   the highest-leverage shape — it costs one model call and isolates
+   the persona.
+5. **Fail-soft**: wrap the invoke in try/except and return a string.
+   A sub-agent that raises crashes the main agent's tool node and
+   wastes a turn.
+
+### HITL gating for free
+
+The sub-agent tool is a regular tool, so it gets HITL gating for
+free. Add `delegate_to_researcher` (or whatever you named it) to
+`configs/users/<u>.yaml: human_in_the_loop.approval_required_tools`
+and the main agent will pause for approval before dispatching to
+the sub-agent. This is the right default for sub-agents that could
+incur cost (paid Bedrock calls) or side effects.
 
 ### Sub-agent ideas worth shipping in this workshop
 
-| Sub-agent | What it does | Tool whitelist |
+| Sub-agent | Restricted tool set | What it does |
 |---|---|---|
-| `workshop-researcher` | Multi-source web/MCP research, returns synthesis with citations. | `browse_web`, `aws___*`, `deepwiki` tools |
-| `eval-case-author` | Walks through authoring a new judge eval case for `evals/datasets/<file>.yaml`, ensures it tests one specific behavior. | (no tools needed — pure prompting) |
-| `tool-author` | Walks through authoring a new `@tool` under `tools/`, with a Pydantic-typed signature and a Google-style docstring. | (no tools needed) |
-| `deploy-doctor` | Diagnoses a failed `scripts/deploy.sh` by reading CodeBuild logs and ECR state, suggests the fix. | `aws___*` MCP + shell |
-| `teardown-doctor` | Walks through the manual CloudWatch Logs delivery-chain cleanup that the current `teardown.sh` doesn't handle. | (no tools needed) |
+| `delegate_to_researcher` | `[]` (pure prompting) or `browse_web` + an MCP | Synthesizes 2-3 sources, returns citation-backed answer. |
+| `delegate_to_triage` | `[]` | Routes the user's request into one of N categories with a one-line rationale. |
+| `delegate_to_code_reviewer` | `[]` | Reviews a pasted code block for bugs / style / security; ends with a verdict. |
+| `delegate_to_summarizer` | `[]` | Given a long blob (transcript / log / doc), returns Decisions / Action Items / Open Questions. |
+| `delegate_to_data_analyst` | `[run_python]` | Drives Code Interpreter to produce a stats summary of pasted CSV data. |
 
-### Authoring flow for a sub-agent (mirrors the skill flow)
+The pattern shines hardest for the first four (no inner tools) —
+they buy persona isolation and clean output shape for almost zero
+implementation cost.
 
-1. **Purpose in one sentence** — and the parent agent should be able to
-   say "I'll dispatch this to X" naturally.
-2. **Tool whitelist** — pick the minimum. A sub-agent with `tools: []`
-   plus prompted reasoning is often enough; only widen when the task
-   actually needs the tool.
-3. **Description with WHEN** — same rules. The router decides whether
-   to dispatch based on this string alone.
-4. **Body as operator's manual** — what the sub-agent does on every
-   call. Be explicit about output shape — the main agent has to parse it.
+### Skill vs. sub-agent decision rule
 
-### Skill vs. sub-agent decision rule (when in doubt)
+- **Skill** — *"please do X this one time with these instructions"*.
+  Cheap, no extra model call, instructions are read by the main
+  agent inline. Lives in `skills/<name>/SKILL.md`.
+- **Sub-agent tool** — *"go do a chunk of focused work and come back
+  with a result; I don't want to see the intermediate steps in the
+  main conversation"*. One extra model call per dispatch, but the
+  main agent only sees the final string. Lives in
+  `tools/<name>_subagent.py`.
 
-- If the task is *"please do X this one time with these instructions"* →
-  **skill**. Cheap, no context isolation, lives in `skills/`.
-- If the task is *"go do a chunk of work and come back with a result;
-  I don't want to see the intermediate steps"* → **sub-agent**. Lives
-  in `.claude/agents/`.
+When in doubt, start with a skill. Upgrade to a sub-agent only when
+the persona/tool-set/noise difference is large enough to justify the
+extra model call.
+
+### Validation for a sub-agent tool
+
+In addition to the standard authoring checklist above:
+
+- [ ] File at `tools/<name>_subagent.py`; function decorated with `@tool`.
+- [ ] Sub-agent built via `langchain.agents.create_agent` (matching
+      the main harness — same API surface).
+- [ ] Inner `tools=[]` (or a tight whitelist with rationale).
+- [ ] Lazy-build cached in a module-level variable.
+- [ ] try/except wraps the inner `.invoke()`; returns a string on error.
+- [ ] If the sub-agent could incur cost or side effects, name listed
+      under `human_in_the_loop.approval_required_tools` in the
+      example user YAML.
+- [ ] `uv run python app/cli.py list` shows the sub-agent tool in
+      the registry (live verify — N/A if authoring offline).
 
 ## PR the skill back to `.claude/skills/` (optional but encouraged)
 

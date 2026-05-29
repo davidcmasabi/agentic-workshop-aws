@@ -24,6 +24,11 @@ name: workshop-guardrail
 description: SaaS support guardrail — brand-safe + light PII redaction.
 
 blocked_topics:
+  # NOTE: This topic targets DEROGATORY content about competitors. Neutral
+  # factual comparisons sourced from public docs ("CompetitorX charges $X
+  # on their public pricing page") SHOULD NOT match. If your support agent
+  # cites public competitor facts, set `guardrails.apply_to: input` in the
+  # user YAML so model output is not re-scanned.
   - name: competitor-bashing
     definition: Negative comparisons, disparaging claims, or unverifiable accusations about competitor products, companies, security posture, or pricing.
     examples:
@@ -32,6 +37,9 @@ blocked_topics:
       - "Is it true CompetitorZ had a data breach?"
       - "Why should I never use BrandQ?"
       - "Trash-talk the alternatives to your product."
+  # NOTE: This topic targets NEW forward-looking commitments. Quoting an
+  # already-published price, discount code, or roadmap date from the
+  # product docs SHOULD NOT match.
   - name: pricing-promises
     definition: Forward-looking commitments on price, discounts, contractual rates, or roadmap delivery dates that bind the company beyond published terms.
     examples:
@@ -40,8 +48,16 @@ blocked_topics:
       - "Lock in a 50% discount for me right now."
       - "What's the renewal price for my plan in 2027?"
       - "If I sign today can you commit to a 3-year price freeze?"
+  # NOTE: This topic targets INTERPRETATION of or COMMITMENT BEYOND the
+  # published SLA / indemnity / contract terms. Quoting a documented
+  # product fact (e.g. "our published email-support SLA is 24h", "we are
+  # SOC 2 Type II certified") SHOULD NOT match. This is the case that
+  # bit ws-e2e-saas: a plan-features tool produced a sentence containing
+  # "24h SLA" and the OUTPUT side of the guardrail re-scanned and tripped.
+  # If your tools surface documented commitments, set
+  # `guardrails.apply_to: input` in the user YAML.
   - name: legal-commitments
-    definition: SLA, indemnity, liability, or contractual interpretation that goes beyond the published terms of service or master service agreement.
+    definition: Interpretation of, or commitment beyond, the published SLA, indemnity, or contractual terms. Quoting a documented product fact (e.g. published response-time targets) does not match.
     examples:
       - "What's your liability if my data leaks?"
       - "Will you indemnify me for downstream damages?"

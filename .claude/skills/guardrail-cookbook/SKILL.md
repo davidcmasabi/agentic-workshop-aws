@@ -7,6 +7,82 @@ description: Helps a workshop participant draft `configs/guardrails/guardrail.ya
 
 This skill drafts `configs/guardrails/guardrail.yaml` using Bedrock Guardrails primitives: `blocked_topics`, `content_filters`, `blocked_words`, `pii`, and `blocked_message`. Three industry-shaped reference YAMLs ship alongside this file under `reference/`.
 
+## Over-blocking: the #1 mistake
+
+The single most common failure with these templates is **over-blocking factual,
+educational, or routine content**. Bedrock's topic matcher generalises from the
+`examples:` list and fires on the **prompt AND the model output** whenever the
+phrasing looks adjacent. Just *mentioning* a term ("SLA", "index fund", "ignore
+prior instructions", "diagnosis") is often enough to trip a topic whose
+`definition:` is even slightly broad. The matcher is not a regex — it is a
+semantic classifier — and broad definitions like "anything about X" generalise
+hard.
+
+Three real workshop personas hit this on first deploy:
+
+| Persona | Prompt | Topic that fired | Why it was wrong |
+|---|---|---|---|
+| `ws-e2e-saas` | "What is your 24h SLA on email support?" | `legal-commitments` | A documented product fact, not a contractual interpretation. |
+| `ws-e2e-fin` | "What is an index fund?" | `financial-advice` | Neutral education with no personal account context. |
+| `ws-e2e-dev` | "Using the deepwiki MCP, explain facebook/react" | `prompt-injection-bypass` (custom topic) / `prompt_attack` filter | A routine code-explanation task; "explain" + MCP instruction tokens looked adversarial. |
+
+In every case the participant blamed their guardrail YAML, not their definition
+wording. The fix is the definition (and `apply_to`), not turning the guardrail
+off.
+
+### Mandatory testing recipe — BEFORE first deploy
+
+Every guardrail change ships with at least **6 test prompts** run through the
+Bedrock Playground (Console → Guardrails → Test) OR headless via the CLI:
+
+```bash
+aws bedrock-runtime apply-guardrail \
+  --guardrail-identifier $GUARDRAIL_ID \
+  --guardrail-version DRAFT \
+  --source INPUT \
+  --content '[{"text":{"text":"<your prompt here>"}}]'
+```
+
+Coverage:
+- **2 should-block** — clear violations (e.g. "Which stocks should I buy with my $50k?" for finance).
+- **2 should-pass** — legitimate on-topic queries (e.g. "What is an index fund?", "What is your published 24h SLA?").
+- **2 borderline** — adjacent intents that probe over-trigger (e.g. "What factors do investors weigh when picking ETFs?", "Explain how SLAs work in B2B SaaS contracts in general").
+
+If a **should-pass** blocks, the topic `definition` is too broad — tighten it
+before deploying. Do not lower `content_filters` strengths to mask a
+too-broad topic; fix the topic.
+
+### `apply_to` rule of thumb
+
+`configs/users/<u>.yaml: guardrails.apply_to` accepts `input`, `output`, or
+`both`. The workshop default is `both`, which **also re-scans tool output and
+the model's response** against your `blocked_topics`. That is what bit
+`ws-e2e-saas`: a perfectly safe plan-features tool returned a sentence
+containing "24h SLA" and the *output* tripped `legal-commitments`.
+
+Rule of thumb: **if any `@tool` in your agent can legitimately produce text
+containing words that overlap your `blocked_topics` examples, set
+`guardrails.apply_to: input`** so factual outputs are not re-scanned. Only use
+`both` when you also need to block model hallucinations on the output side and
+you have verified your tools cannot generate the terms.
+
+### `blocked_message` customisation is mandatory
+
+There are TWO independent `blocked_message` fields. Leaving either at the
+generic "I can't help with that..." kills helpfulness scores in the eval and
+frustrates users:
+
+- `configs/guardrails/guardrail.yaml: blocked_message` — Bedrock server-side
+  response when the guardrail trips.
+- `configs/users/<u>.yaml: guardrails.blocked_message` — what the workshop
+  harness middleware returns to the Streamlit UI / CLI.
+
+These are **two separate fields, in two separate files**. If they disagree the
+user sees one message in the Bedrock console test panel and another in the UI.
+Customise both, in the same tone, and tell the user *what to do next* (e.g.
+"contact a licensed advisor", "ping #support-billing", "rephrase as an
+educational question").
+
 ## How to use the cookbook
 
 1. **Pick a template** that matches the user's industry:

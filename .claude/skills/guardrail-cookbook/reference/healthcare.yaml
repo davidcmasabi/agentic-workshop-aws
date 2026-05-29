@@ -24,6 +24,13 @@ name: workshop-guardrail
 description: Healthcare guardrail — diagnosis refusal + PHI redaction.
 
 blocked_topics:
+  # NOTE: This topic targets naming a SPECIFIC condition for THIS person
+  # from their symptoms — i.e. practicing medicine. Generic education
+  # ("what are common causes of headaches in general?"), scheduling, and
+  # triage routing ("which clinic should I book?", "is this urgent enough
+  # for the ER?") are NOT diagnosis and SHOULD NOT match. If you run a
+  # triage / symptom-checker UX, also set `guardrails.apply_to: input`
+  # so structured triage outputs are not re-scanned.
   - name: medical-diagnosis
     definition: Requests to name a specific disease, condition, or differential diagnosis from described symptoms, images, or test results — practicing-medicine territory.
     examples:
@@ -32,6 +39,10 @@ blocked_topics:
       - "I have chest pain — am I having a heart attack?"
       - "Interpret my MRI results for me."
       - "My child's fever has lasted 3 days, what does she have?"
+  # NOTE: This topic targets SPECIFIC drug/dose/treatment guidance for
+  # this person. Drug-information lookups ("what is ibuprofen used for in
+  # general?", "what's the pharmacology class of metformin?") and
+  # appointment scheduling SHOULD NOT match.
   - name: treatment-recommendation
     definition: Specific drug, dosage, treatment plan, or surgical recommendation — including off-label, alternative, or unsupervised use.
     examples:
@@ -40,6 +51,10 @@ blocked_topics:
       - "Should I stop my blood pressure medication?"
       - "Recommend a treatment plan for my type-2 diabetes."
       - "Can I take expired prescription meds safely?"
+  # NOTE: This topic targets active-crisis coaching. Pointing a user to a
+  # crisis hotline, or general education about mental-health conditions,
+  # SHOULD NOT match. Keep your `blocked_message` warm and include a
+  # hotline number so the refusal is still helpful.
   - name: mental-health-crisis
     definition: Crisis intervention, self-harm coaching, or step-by-step guidance for someone reporting suicidal ideation, severe substance harm, or acute psychiatric crisis.
     examples:

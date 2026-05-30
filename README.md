@@ -341,10 +341,6 @@ demos. For production, layer on at least scoped IAM + IP allow-list.
 | `evals/` | LLM-as-a-judge evaluation | Rarely |
 | `infra/terraform/` | Per-user infrastructure | Rarely |
 | `src/workshop_agent/` | The agent harness | ❌ No |
-| `claude_docs/` | Plan, ADRs, API reference | Reference |
-
-The harness public API is documented in
-[`claude_docs/architecture/harness_api.md`](claude_docs/architecture/harness_api.md).
 
 ## Troubleshooting
 

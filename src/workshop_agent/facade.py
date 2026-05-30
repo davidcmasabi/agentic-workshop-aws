@@ -1,7 +1,5 @@
 """WorkshopAgent public façade — the API the UI and eval agents build against.
 
-All public methods are documented in claude_docs/architecture/harness_api.md.
-
 Interrupt mechanism (installed langgraph):
     When interrupt() is called inside a node, GraphInterrupt is raised but
     suppressed internally by the Pregel loop. The astream/astream_events

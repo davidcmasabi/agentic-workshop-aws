@@ -76,7 +76,7 @@ Thumbs.db
 # ---- Local scratch / test scripts ----
 test_agentcore.py
 
-claude_docs/plans
+claude_docs/
 
 configs/users/roi-test-2.yaml
 

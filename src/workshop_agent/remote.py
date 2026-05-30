@@ -10,6 +10,18 @@ Mirrors the subset of the WorkshopAgent API that the Streamlit UI uses:
 
 This lets the UI swap between "local in-process agent" and "deployed runtime"
 behind one interface.
+
+SSE streaming contract
+----------------------
+Every ``invoke_agent_runtime`` call below passes ``accept="text/event-stream"``.
+This is REQUIRED for incremental streaming — without it the AgentCore proxy
+buffers the entire container response and returns it as a single JSON blob,
+defeating ``stream()``. The container side (``core/runtime.py``) returns a
+Starlette ``StreamingResponse`` so the SSE frames pass through end-to-end.
+
+``runtimeSessionId`` must be at least 33 characters; ``_pad_runtime_session_id``
+handles short ``thread_id``s by appending a deterministic suffix so the same
+``thread_id`` always maps to the same ``runtimeSessionId``.
 """
 
 from __future__ import annotations

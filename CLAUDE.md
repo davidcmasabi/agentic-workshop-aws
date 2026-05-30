@@ -60,7 +60,6 @@ README.md as the canonical walkthrough — your job is to help them execute it.
 | `src/workshop_agent/**` | **The harness.** Agent loop, middleware, facade, runtime, memory, observability, schemas | ❌ No |
 | `app/streamlit.py`, `app/cli.py` | UI layers | ❌ No — config-driven |
 | `tests/`, `pyproject.toml`, `Dockerfile` | Build & test machinery | ❌ No |
-| `claude_docs/` | Plans, ADRs, session summaries (harness team) | ❌ No |
 
 **Rule of thumb**: if the README's "Step N" tells the participant to *edit a
 file*, that file is fair game. Anything else is the harness.

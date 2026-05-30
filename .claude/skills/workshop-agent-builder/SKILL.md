@@ -22,8 +22,9 @@ is the harness. The harness scans your extension folders at startup and wires
 everything in automatically.
 
 The authoritative walkthrough is `README.md` (10 numbered steps, copy-paste).
-The harness public API is in `claude_docs/architecture/harness_api.md`.
-Read those two documents when you need exact command syntax or API signatures.
+For exact API signatures, read the docstrings in `src/workshop_agent/facade.py`
+(the `WorkshopAgent` façade — `invoke`, `stream`, `resume_after_hitl`,
+`get_history`, `list_sessions`, `registry`).
 
 ---
 
@@ -385,8 +386,8 @@ AgentCore proxy streams token events back live — the same incremental
 experience as local mode. This requires `aws.runtime_arn` to be populated in
 your user YAML (filled in automatically by `scripts/deploy.sh`).
 
-See `claude_docs/architecture/agentcore_sse_streaming.md` for the full
-request/response flow.
+For the request/response flow, read `src/workshop_agent/remote.py` (client
+side) and `src/workshop_agent/core/runtime.py` (server-side SSE generator).
 
 ---
 
@@ -543,7 +544,6 @@ was blocked or passed.
 | Remote mode returns a single response with no token streaming | The deployed runtime is pre-`accept` fix. Re-deploy with `scripts/deploy.sh`. The `remote.py` adapter sends `accept="text/event-stream"` to boto3; without it the AgentCore proxy buffers the full response before returning it. |
 | Remote mode response is empty or `{}` | The `runtimeSessionId` must be ≥ 33 characters. `sanitize_id()` coerces characters but does not pad length — check the raw thread_id. |
 
-For deeper issues, read `claude_docs/architecture/harness_api.md` for the
-exact public API and error contract, and
-`claude_docs/architecture/agentcore_sse_streaming.md` for the end-to-end
-SSE streaming design.
+For deeper issues, read the docstrings in `src/workshop_agent/facade.py` for
+the exact public API and error contract, and `src/workshop_agent/remote.py` +
+`src/workshop_agent/core/runtime.py` for the end-to-end SSE streaming design.

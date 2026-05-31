@@ -1,19 +1,48 @@
 {
-  "_comment": "Example IAM policy for the AWS principal that runs `terraform apply` AND `scripts/deploy.sh`. Attach to your IAM user/role. This is intentionally workshop-scoped (sandbox account, single user) — for shared accounts, add tag-based Condition guards and replace * resources with account-specific ARNs.",
+  "_comment": "Example IAM policy for the AWS principal that runs `terraform apply` AND `scripts/deploy.sh`. Attach to your IAM user/role. All resource ARNs are scoped to the awsworkshop-* naming prefix used by this workshop — participants cannot touch each other's or unrelated resources. For shared accounts, also add tag-based Condition guards.",
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "BedrockAndAgentCore",
+      "Sid": "BedrockGuardrails",
       "Effect": "Allow",
       "Action": [
-        "bedrock:*",
+        "bedrock:CreateGuardrail",
+        "bedrock:UpdateGuardrail",
+        "bedrock:GetGuardrail",
+        "bedrock:DeleteGuardrail",
+        "bedrock:CreateGuardrailVersion",
+        "bedrock:GetGuardrailVersion",
+        "bedrock:DeleteGuardrailVersion",
+        "bedrock:ListGuardrails",
+        "bedrock:ListGuardrailVersions",
+        "bedrock:TagResource",
+        "bedrock:UntagResource",
+        "bedrock:ListTagsForResource"
+      ],
+      "Resource": "*",
+      "_comment": "Bedrock guardrail ARNs use random IDs (not the resource name), so prefix-scoping is not possible here."
+    },
+    {
+      "Sid": "AgentCore",
+      "Effect": "Allow",
+      "Action": [
         "bedrock-agentcore:*",
         "bedrock-agentcore-control:*"
       ],
-      "Resource": "*"
+      "Resource": "*",
+      "_comment": "AgentCore runtime/memory ARNs include random suffixes; the service API is still evolving. Scope with tag-based Conditions in production."
     },
     {
-      "Sid": "ECR",
+      "Sid": "ECRGlobalActions",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:GetAuthorizationToken"
+      ],
+      "Resource": "*",
+      "_comment": "GetAuthorizationToken is a registry-level action; AWS requires Resource: * for this action."
+    },
+    {
+      "Sid": "ECRRepositoryActions",
       "Effect": "Allow",
       "Action": [
         "ecr:CreateRepository",
@@ -23,7 +52,6 @@
         "ecr:DescribeImages",
         "ecr:BatchGetImage",
         "ecr:BatchDeleteImage",
-        "ecr:GetAuthorizationToken",
         "ecr:GetDownloadUrlForLayer",
         "ecr:GetLifecyclePolicy",
         "ecr:PutLifecyclePolicy",
@@ -37,24 +65,60 @@
         "ecr:PutImageScanningConfiguration",
         "ecr:PutImageTagMutability"
       ],
-      "Resource": "*"
+      "Resource": [
+        "arn:aws:ecr:*:*:repository/awsworkshop-*"
+      ]
     },
     {
-      "Sid": "CodeBuildAndS3Source",
+      "Sid": "CodeBuildActions",
       "Effect": "Allow",
       "Action": [
-        "codebuild:*",
+        "codebuild:CreateProject",
+        "codebuild:BatchGetProjects",
+        "codebuild:UpdateProject",
+        "codebuild:DeleteProject",
+        "codebuild:StartBuild",
+        "codebuild:BatchGetBuilds",
+        "codebuild:ListBuildsForProject",
+        "codebuild:TagResource",
+        "codebuild:UntagResource",
+        "codebuild:ListTagsForResource"
+      ],
+      "Resource": [
+        "arn:aws:codebuild:*:*:project/awsworkshop-*",
+        "arn:aws:codebuild:*:*:build/awsworkshop-*"
+      ]
+    },
+    {
+      "Sid": "S3BucketActions",
+      "Effect": "Allow",
+      "Action": [
         "s3:CreateBucket",
         "s3:DeleteBucket",
         "s3:ListBucket",
-        "s3:GetBucket*",
-        "s3:PutBucket*",
-        "s3:DeleteBucketPolicy",
+        "s3:GetBucketVersioning",
+        "s3:PutBucketVersioning",
+        "s3:GetBucketEncryption",
+        "s3:PutBucketEncryption",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:DeleteBucketPolicy"
+      ],
+      "Resource": [
+        "arn:aws:s3:::awsworkshop-*"
+      ]
+    },
+    {
+      "Sid": "S3ObjectActions",
+      "Effect": "Allow",
+      "Action": [
         "s3:GetObject",
         "s3:PutObject",
         "s3:DeleteObject"
       ],
-      "Resource": "*"
+      "Resource": [
+        "arn:aws:s3:::awsworkshop-*/*"
+      ]
     },
     {
       "Sid": "IAMRolesForRuntimeAndBuild",
@@ -75,15 +139,14 @@
         "iam:ListAttachedRolePolicies",
         "iam:PassRole",
         "iam:TagRole",
-        "iam:UntagRole",
-        "iam:ListInstanceProfilesForRole"
+        "iam:UntagRole"
       ],
       "Resource": [
         "arn:aws:iam::*:role/awsworkshop-*"
       ]
     },
     {
-      "Sid": "CloudWatchLogs",
+      "Sid": "CloudWatchLogGroupActions",
       "Effect": "Allow",
       "Action": [
         "logs:CreateLogGroup",
@@ -92,9 +155,32 @@
         "logs:PutRetentionPolicy",
         "logs:TagResource",
         "logs:UntagResource",
-        "logs:ListTagsForResource",
-        "logs:GetLogEvents",
+        "logs:ListTagsForResource"
+      ],
+      "Resource": [
+        "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/awsworkshop-*",
+        "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/runtimes/awsworkshop_*",
+        "arn:aws:logs:*:*:log-group:/aws/codebuild/awsworkshop-*"
+      ]
+    },
+    {
+      "Sid": "CloudWatchLogStreamActions",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
         "logs:DescribeLogStreams",
+        "logs:GetLogEvents"
+      ],
+      "Resource": [
+        "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/awsworkshop-*:log-stream:*",
+        "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/runtimes/awsworkshop_*:log-stream:*",
+        "arn:aws:logs:*:*:log-group:/aws/codebuild/awsworkshop-*:log-stream:*"
+      ]
+    },
+    {
+      "Sid": "CloudWatchLogDeliveryActions",
+      "Effect": "Allow",
+      "Action": [
         "logs:CreateDelivery",
         "logs:GetDelivery",
         "logs:DeleteDelivery",
@@ -105,10 +191,11 @@
         "logs:GetDeliveryDestination",
         "logs:DeleteDeliveryDestination"
       ],
-      "Resource": "*"
+      "Resource": "*",
+      "_comment": "Log delivery resources (sources, destinations) use service-generated ARNs without predictable prefixes."
     },
     {
-      "Sid": "STSAndPricing",
+      "Sid": "STS",
       "Effect": "Allow",
       "Action": [
         "sts:GetCallerIdentity"

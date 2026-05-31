@@ -51,9 +51,14 @@ echo ""
 # ---------------------------------------------------------------------------
 # Invoke the runtime
 # runtimeSessionId MUST be >= 33 characters (AgentCore validation requirement).
-# Using uuidgen with hyphens stripped + prefix to satisfy the constraint.
+# Generate a 32-char hex token: try uuidgen (macOS/Linux), fall back to Python
+# (cross-platform — Python ships uuid in stdlib on all platforms).
 # ---------------------------------------------------------------------------
-SESSION_ID="smoke-$(uuidgen | tr -d '-' | head -c 32)"
+_uuid_hex() {
+  uuidgen 2>/dev/null | tr -d '-' | tr '[:upper:]' '[:lower:]' | head -c 32 \
+    || python3 -c 'import uuid; print(uuid.uuid4().hex[:32])'
+}
+SESSION_ID="smoke-$(_uuid_hex)"
 echo "[1/3] Invoking runtime with session ${SESSION_ID} ..."
 
 PAYLOAD_FILE="$(mktemp -t smoke_payload)"

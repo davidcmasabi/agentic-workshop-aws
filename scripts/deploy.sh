@@ -204,7 +204,7 @@ wait_for_codebuild() {
   local build_id="$1"
   local max_polls=80  # 80 * 15 s = 20 min max
 
-  for i in $(seq 1 "${max_polls}"); do
+  i=1; while [ "$i" -le "${max_polls}" ]; do
     local status
     status="$(aws codebuild batch-get-builds \
       --ids "${build_id}" \
@@ -226,6 +226,7 @@ wait_for_codebuild() {
     esac
 
     sleep 15
+    i=$((i + 1))
   done
 
   echo "ERROR: CodeBuild build ${build_id} did not complete within the polling window." >&2
@@ -305,7 +306,7 @@ fi
 # ---------------------------------------------------------------------------
 echo ""
 echo "  Waiting for runtime to reach READY ..."
-for i in $(seq 1 30); do
+i=1; while [ "$i" -le 30 ]; do
   STATUS="$(aws bedrock-agentcore-control get-agent-runtime \
     --agent-runtime-id "${RUNTIME_ID}" \
     --region "${AWS_REGION}" \
@@ -323,6 +324,7 @@ for i in $(seq 1 30); do
     exit 1
   fi
   sleep 15
+  i=$((i + 1))
 done
 
 # ---------------------------------------------------------------------------

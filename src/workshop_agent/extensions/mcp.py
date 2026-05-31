@@ -161,8 +161,8 @@ def _compose_path(shim_dir: str) -> str:
     Returns:
         ``"<shim_dir>:<inherited PATH>"``.
     """
-    inherited = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
-    return f"{shim_dir}:{inherited}"
+    inherited = os.environ.get("PATH") or os.defpath
+    return os.pathsep.join([shim_dir, inherited])
 
 
 def _remove_node_hidden_shim() -> None:

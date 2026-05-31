@@ -3,10 +3,28 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "BedrockAndAgentCore",
+      "Sid": "BedrockGuardrails",
       "Effect": "Allow",
       "Action": [
-        "bedrock:*",
+        "bedrock:CreateGuardrail",
+        "bedrock:UpdateGuardrail",
+        "bedrock:GetGuardrail",
+        "bedrock:DeleteGuardrail",
+        "bedrock:CreateGuardrailVersion",
+        "bedrock:GetGuardrailVersion",
+        "bedrock:DeleteGuardrailVersion",
+        "bedrock:ListGuardrails",
+        "bedrock:ListGuardrailVersions",
+        "bedrock:TagResource",
+        "bedrock:UntagResource",
+        "bedrock:ListTagsForResource"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AgentCore",
+      "Effect": "Allow",
+      "Action": [
         "bedrock-agentcore:*",
         "bedrock-agentcore-control:*"
       ],
@@ -40,19 +58,42 @@
       "Resource": "*"
     },
     {
-      "Sid": "CodeBuildAndS3Source",
+      "Sid": "CodeBuild",
       "Effect": "Allow",
       "Action": [
-        "codebuild:*",
+        "codebuild:CreateProject",
+        "codebuild:BatchGetProjects",
+        "codebuild:UpdateProject",
+        "codebuild:DeleteProject",
+        "codebuild:StartBuild",
+        "codebuild:BatchGetBuilds",
+        "codebuild:ListBuildsForProject",
+        "codebuild:TagResource",
+        "codebuild:UntagResource",
+        "codebuild:ListTagsForResource"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "S3Source",
+      "Effect": "Allow",
+      "Action": [
         "s3:CreateBucket",
         "s3:DeleteBucket",
         "s3:ListBucket",
-        "s3:GetBucket*",
-        "s3:PutBucket*",
+        "s3:GetBucketVersioning",
+        "s3:PutBucketVersioning",
+        "s3:GetBucketEncryption",
+        "s3:PutBucketEncryption",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock",
         "s3:DeleteBucketPolicy",
         "s3:GetObject",
         "s3:PutObject",
-        "s3:DeleteObject"
+        "s3:DeleteObject",
+        "s3:TagResource",
+        "s3:UntagResource",
+        "s3:ListTagsForResource"
       ],
       "Resource": "*"
     },
@@ -75,8 +116,7 @@
         "iam:ListAttachedRolePolicies",
         "iam:PassRole",
         "iam:TagRole",
-        "iam:UntagRole",
-        "iam:ListInstanceProfilesForRole"
+        "iam:UntagRole"
       ],
       "Resource": [
         "arn:aws:iam::*:role/awsworkshop-*"
@@ -89,12 +129,13 @@
         "logs:CreateLogGroup",
         "logs:DeleteLogGroup",
         "logs:DescribeLogGroups",
+        "logs:CreateLogStream",
+        "logs:DescribeLogStreams",
+        "logs:GetLogEvents",
         "logs:PutRetentionPolicy",
         "logs:TagResource",
         "logs:UntagResource",
         "logs:ListTagsForResource",
-        "logs:GetLogEvents",
-        "logs:DescribeLogStreams",
         "logs:CreateDelivery",
         "logs:GetDelivery",
         "logs:DeleteDelivery",
@@ -108,7 +149,7 @@
       "Resource": "*"
     },
     {
-      "Sid": "STSAndPricing",
+      "Sid": "STS",
       "Effect": "Allow",
       "Action": [
         "sts:GetCallerIdentity"

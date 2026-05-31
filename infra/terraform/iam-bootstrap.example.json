@@ -15,12 +15,13 @@
         "bedrock:DeleteGuardrailVersion",
         "bedrock:ListGuardrails",
         "bedrock:ListGuardrailVersions",
+        "bedrock:ApplyGuardrail",
         "bedrock:TagResource",
         "bedrock:UntagResource",
         "bedrock:ListTagsForResource"
       ],
       "Resource": "*",
-      "_comment": "Bedrock guardrail ARNs use random IDs (not the resource name), so prefix-scoping is not possible here."
+      "_comment": "Bedrock guardrail ARNs use random IDs (not the resource name), so prefix-scoping is not possible here. ApplyGuardrail is needed for the guardrail middleware during local CLI runs."
     },
     {
       "Sid": "AgentCore",
@@ -95,30 +96,17 @@
       "Action": [
         "s3:CreateBucket",
         "s3:DeleteBucket",
-        "s3:ListBucket",
-        "s3:GetBucketVersioning",
-        "s3:PutBucketVersioning",
-        "s3:GetBucketEncryption",
-        "s3:PutBucketEncryption",
-        "s3:GetBucketPublicAccessBlock",
-        "s3:PutBucketPublicAccessBlock",
-        "s3:DeleteBucketPolicy"
-      ],
-      "Resource": [
-        "arn:aws:s3:::awsworkshop-*"
-      ]
-    },
-    {
-      "Sid": "S3ObjectActions",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:PutObject",
+        "s3:Get*",
+        "s3:List*",
+        "s3:Put*",
+        "s3:DeleteBucketPolicy",
         "s3:DeleteObject"
       ],
       "Resource": [
+        "arn:aws:s3:::awsworkshop-*",
         "arn:aws:s3:::awsworkshop-*/*"
-      ]
+      ],
+      "_comment": "s3:Get* and s3:List* are intentionally broad on action but narrow on resource (awsworkshop-* only). Terraform's S3 provider calls a long tail of bucket-read actions during state refresh that grows with provider versions — enumerating them is fragile."
     },
     {
       "Sid": "IAMRolesForRuntimeAndBuild",
@@ -146,12 +134,20 @@
       ]
     },
     {
+      "Sid": "CloudWatchDescribeLogGroups",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DescribeLogGroups"
+      ],
+      "Resource": "*",
+      "_comment": "DescribeLogGroups is evaluated by AWS against the service-level IAM resource, not a specific log group ARN. Resource: * is required for it to succeed."
+    },
+    {
       "Sid": "CloudWatchLogGroupActions",
       "Effect": "Allow",
       "Action": [
         "logs:CreateLogGroup",
         "logs:DeleteLogGroup",
-        "logs:DescribeLogGroups",
         "logs:PutRetentionPolicy",
         "logs:TagResource",
         "logs:UntagResource",
